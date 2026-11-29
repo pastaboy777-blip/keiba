@@ -263,6 +263,7 @@ def build(past: dict, waku: dict, *, place: str, dist: int, surface: str, baba: 
     return fc, rows, rk
 
 
+YON_NOTE = False   # --yon-note: 4コーナーの盤面の下の「前後＝位置モデルの…」の注記を出す(前の見せ方に戻す)
 JOUKEN_USHIRO = False   # --jouken-ushiro: 条件の材料なしの馬を特別扱いしない(前の置き方・判定に戻す)
 
 
@@ -1675,7 +1676,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     if ring:
         legend = ('<div class="klegend"><span class="lr"></span>赤丸＝狙い'
                   + ('<span class="lw"></span>白丸＝%s' % AITE_LABEL if 'k2"' in ring else "") + '</div>')
-    if yon:
+    if yon and YON_NOTE:   # ユーザー 2026-11-29「前後・内外の小さい字消して」。--yon-note で前のとおり出す
         legend += ('<div class="knote">前後＝位置モデルの4角の予想。内外＝4角の併走の内外を学んだモデル(ほぼ馬番と騎手)を'
                    '4角の前後で当て直したもので、1枚目と同じ物差し(4角専用に作り込んではいない)</div>')
     return ('<div class="kboard%s"><div class="kdir">%s</div><div class="ktrack%s%s%s" style="height:%dpx"><div class="goal"></div><div class="kin">内（ラチ側）</div><div class="kout">外</div>%s</div>%s</div>'
@@ -2359,6 +2360,8 @@ def main() -> None:
     ap.add_argument("--furui-nashi", action="store_true",
                     help="古い材料を使わない(条件の材料なしの馬を、2年以内の近5走より前の同条件の走があっても中団に置く。"
                          "既定はその走の実際の1角・4角の位置に「古い材料」の札で置く)")
+    ap.add_argument("--yon-note", action="store_true",
+                    help="4コーナーの盤面の下に「前後＝位置モデルの4角の予想。内外＝…」の注記を出す(前の見せ方。既定は出さない)")
     ap.add_argument("--no-jiten", action="store_true",
                     help="各鞍の下の「データ: 11/15 東京 8Rまでの結果を反映」(当日の結果が何Rまで入っていたか)を出さない")
     ap.add_argument("--aite-label", default="相手候補", help="白丸の凡例の言葉(既定「相手候補」)")
@@ -2398,8 +2401,9 @@ def main() -> None:
     BASE_BABA_DIRT = _UNSET if a.base_baba_dirt is None else (set(a.base_baba_dirt.split(",")) if a.base_baba_dirt else None)
     HIDE_PACE.update(int(x) for x in a.hide_pace.split(",") if x.strip().isdigit())
     global YON_ALL, UCHI_UE, JITEN_OFF, NANKAN, OBI, NASHI_USHIRO, JOUKEN_USHIRO, FURUI_NASHI
-    global AITE_LABEL
+    global AITE_LABEL, YON_NOTE
     AITE_LABEL = a.aite_label
+    YON_NOTE = a.yon_note
     NASHI_USHIRO = a.nashi_ushiro
     JOUKEN_USHIRO = a.jouken_ushiro
     FURUI_NASHI = a.furui_nashi
