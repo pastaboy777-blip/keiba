@@ -528,6 +528,12 @@ ANATAG = False           # --anatag
 # ★★ 2026-11-28、--keikou  大井の鞍だけ、見出しの下に「この距離・この馬場の3年分の形」を1行出す。
 #   元は ooi3y_page/keikou.json（ooi_keikou.py --json）。％が入るので `--plain` / `--no-pct` では出さない。
 KEIKOU = False
+# ★★ 2026-12-01、--sente4  直線の図に「4角先頭予想」の札を1頭だけ出す（ユーザーの指示「隊列図の精度を上げるように進化させて」）。
+#   選び方 … **直近3走の4角の相対位置のいちばん前（最小）**がいちばん前の馬。同じ値なら pos_c4 が前の馬。
+#   大井3年分 1,681鞍（全頭に過去走のある鞍）で、4角先頭の的中 33.0%（いまの図の先頭）→ **39.3%**。
+#   ただし全頭の並び順に使うと位置のずれが 0.219→0.231 と悪くなるので、**並びは変えず札だけ**にした。
+#   11/30 大井は勝ち馬12頭中8頭が4角先頭で、図の先頭が4角先頭だったのは1鞍だけだった。
+SENTE4 = False
 KK = None
 # ★★ 2026-11-27、ユーザーの指示「３つ全部」（大井3年分の集計から出した提案）。
 #   **付けなければ出力は1バイトも変わらない**（CSSにクラスが2つ増えるだけ）。
@@ -835,6 +841,8 @@ def row_of(h, dist, od, ven=None):
                 pos_c1=(pos_of(c1) if c1 else (pos_of(c4) if c4 else None)),
                 pos_c4=(pos_of(c4) if c4 else (pos_of(c1) if c1 else None)),
                 pos4=(st.median(c4) if c4 else None), nopos=False, daiyo=daiyo,
+                # ★ 2026-12-01、「4角先頭予想」の札（下の SENTE4 の★★）に使う。直近3走の4角でいちばん前。
+                c4min3=(min(c4[:3]) if c4 else None),
                 gain=(st.median(per) if per else None), l=l, runs=len(P),
                 soto=((s['out'] / s['grp']) if s and s['grp'] >= 3 else None),
                 tr=(h.get('tr') or o.get('tr')),
@@ -1246,7 +1254,7 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1260,6 +1268,7 @@ def main():
     FURYO_SOTO = ('--furyo-soto' in a) or ('--furyo-soto-all' in a)
     FURYO_ALL = '--furyo-soto-all' in a
     KEIKOU = '--keikou' in a
+    SENTE4 = '--sente4' in a
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
@@ -1392,6 +1401,9 @@ def main():
                 and (rows[1]['pos0'] - rows[0]['pos0']) < FUTATSU_DP):
             sente = {rows[0]['ub'], rows[1]['ub']}
         anaset = {r['ub'] for r in ana_pick(rows)} if ANATAG else set()
+        _q4 = [r for r in rows if r.get('c4min3') is not None and not r.get('nopos')]
+        s4ub = (min(_q4, key=lambda r: (r['c4min3'], r.get('pos_c4') if r.get('pos_c4') is not None else 9))['ub']
+                if (SENTE4 and _q4) else None)
         cells, NL = place(rows)
         if (ven, v['dist']) in MIRROR:
             flip.add(R)
@@ -1468,6 +1480,8 @@ def main():
             #   `--plain` では出さない。
             #   ★ 2026-11-25、ユーザーの指示「3頭くらいにして」で ana_pick() が選んだ
             #     馬だけに出す（4角で前に行ける順に ANA_MAX 頭まで）。
+            if SENTE4 and CHOKU and not plain and r['ub'] == s4ub:
+                so += '<span class="sente4">4角先頭予想</span>'
             if ANATAG and not plain and r['ub'] in anaset:
                 so += '<span class="anam">穴　道中で下げない</span>'
             # ★★ 2026-11-27（上の FURYO_SOTO / JK_NINHI の★★）。`--plain` では出さない。
