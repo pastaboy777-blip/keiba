@@ -1233,6 +1233,10 @@ def yon_front_is_left(place):
 CIRCLE: dict = {}
 AITE_LABEL = "相手候補"   # --aite-label: 白丸の凡例の言葉(既定「相手候補」。11/28 の狙いの図は「相手」)
 CIRCLE_EACH = False   # --circle-each: 赤丸も1頭ずつ(ユーザー指定 2026-11-14「全部○で囲って」)
+CIRCLE2_ONE = False   # --circle2-one: 白丸を1頭ずつでなく、大きな丸1つでまとめて囲む(左端と右端の馬を結ぶ向きに傾けた楕円)
+CIRCLE_FLAT = False   # --circle-flat: 赤丸をまとめて1つで囲むとき、傾けずに馬の固まりを囲む横長の楕円にする(盤面の右端からはみ出さない)
+LEGEND_RED = "狙い"   # --legend-red: 凡例の「赤丸＝…」の言葉(既定「狙い」)
+LEGEND_WHITE = None   # --legend-white: 凡例の「白丸＝…」の言葉(既定は --aite-label の言葉)
 CIRCLE2: dict = {}  # 相手の丸(白)。--circle2 "7:15,10"。本命は --circle(赤)   # 手で丸を付ける馬 {R番号(int): {馬番}}。--circle "12:6,12,15;3:8"
 
 
@@ -1659,23 +1663,19 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         ring = "".join('<div class="kring" style="left:calc(%.2f%% - 14px);top:%dpx;width:158px;height:%dpx"></div>'
                        % (x / W * 100, 10 + l * LN - 8, LN - 2) for x, l in sel)
     elif sel:   # 指定した馬をまとめて丸1つで囲む。左端と右端の馬を結ぶ向きに傾けた楕円(間の他の馬にかぶりにくい)
-        import math
-        pts = sorted(((x + 62) / W * 940, 10 + l * LN + 30) for x, l in sel)
-        (ax, ay), (bx, by) = pts[0], pts[-1]
-        ang = math.degrees(math.atan2(by - ay, bx - ax))
-        length = math.hypot(bx - ax, by - ay) + 150
-        hgt = 62 + max(abs(y - (ay + (by - ay) * (x - ax) / max(1, bx - ax))) for x, y in pts) * 2
-        cx, cy = (ax + bx) / 2, (ay + by) / 2
-        ring = ('<div class="kring" style="left:calc(%.2f%% - %dpx);top:%dpx;width:%dpx;height:%dpx;'
-                'transform:rotate(%.1fdeg)"></div>' % (cx / 940 * 100, length / 2, cy - hgt / 2, length, hgt, ang))
-    for x, l in [(x, l) for r, x, l in cells if r["ub"] in CIRCLE2.get(globals().get("_CUR_RNO"), set())]:
+        ring = ring_one(sel, W, LN, "", flat=CIRCLE_FLAT)
+    sel2 = [(x, l) for r, x, l in cells if r["ub"] in CIRCLE2.get(globals().get("_CUR_RNO"), set())]
+    if CIRCLE2_ONE and sel2:   # --circle2-one: 白丸も大きな丸1つでまとめて囲む
+        ring += ring_one(sel2, W, LN, " k2")
+    for x, l in ([] if CIRCLE2_ONE else sel2):
         ring += ('<div class="kring k2" style="left:calc(%.2f%% - 14px);top:%dpx;width:158px;height:%dpx"></div>'
                  % (x / W * 100, 10 + l * LN - 8, LN - 2))
     turf = " turf" if globals().get("_CUR_SURF") == "芝" else ""
     legend = ""
     if ring:
-        legend = ('<div class="klegend"><span class="lr"></span>赤丸＝狙い'
-                  + ('<span class="lw"></span>白丸＝%s' % AITE_LABEL if 'k2"' in ring else "") + '</div>')
+        legend = ('<div class="klegend"><span class="lr"></span>赤丸＝%s' % LEGEND_RED
+                  + ('<span class="lw"></span>白丸＝%s' % (AITE_LABEL if LEGEND_WHITE is None else LEGEND_WHITE)
+                     if 'k2"' in ring else "") + '</div>')
     if yon and YON_NOTE:   # ユーザー 2026-11-29「前後・内外の小さい字消して」。--yon-note で前のとおり出す
         legend += ('<div class="knote">前後＝位置モデルの4角の予想。内外＝4角の併走の内外を学んだモデル(ほぼ馬番と騎手)を'
                    '4角の前後で当て直したもので、1枚目と同じ物差し(4角専用に作り込んではいない)</div>')
@@ -1697,6 +1697,25 @@ NASHI_USHIRO = False   # --nashi-ushiro: 過去走のない馬を前のとおり
 NASHI_STYLE = "background:#ff9f1a;color:#111;font-weight:900;font-size:10px;padding:1px 5px"   # 「材料なし」の札
 OBI = False   # --obi: --nankan の盤面に前・中・後ろの帯を塗る(既定は出さない。ユーザー 2026-11-17「あんまり帯意味ないね」)
 NK_PAD = 20   # 盤面の上に帯のラベルを置く余白(px)。1角・4角の両方で同じだけ下げて高さを揃える
+
+
+def ring_one(sel, W, LN, cls, flat=False):
+    """馬の組 sel=[(x, 段)] を丸1つで囲む。既定は左端と右端の馬を結ぶ向きに傾けた楕円(間の他の馬にかぶりにくい)。
+    flat=True は傾けずに馬の固まりを囲む横長の楕円(盤面の右端からはみ出さない)。cls=" k2" で白丸"""
+    import math
+    pts = sorted(((x + 62) / W * 940, 10 + l * LN + 30) for x, l in sel)
+    (ax, ay), (bx, by) = pts[0], pts[-1]
+    ang = math.degrees(math.atan2(by - ay, bx - ax))
+    length = math.hypot(bx - ax, by - ay) + 150
+    hgt = 62 + max(abs(y - (ay + (by - ay) * (x - ax) / max(1, bx - ax))) for x, y in pts) * 2
+    cx, cy = (ax + bx) / 2, (ay + by) / 2
+    if flat:
+        xs, ys = [x for x, _ in pts], [y for _, y in pts]
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        length, hgt, ang = (max(xs) - min(xs)) * 1.41 + 150, (max(ys) - min(ys)) * 1.41 + 70, 0.0
+        cx = min(cx, 932 - length / 2)
+    return ('<div class="kring%s" style="left:calc(%.2f%% - %dpx);top:%dpx;width:%dpx;height:%dpx;'
+            'transform:rotate(%.1fdeg)"></div>' % (cls, cx / 940 * 100, length / 2, cy - hgt / 2, length, hgt, ang))
 
 
 def nk_ranks(rows):
@@ -2366,6 +2385,11 @@ def main() -> None:
                     help="各鞍の下の「データ: 11/15 東京 8Rまでの結果を反映」(当日の結果が何Rまで入っていたか)を出さない")
     ap.add_argument("--aite-label", default="相手候補", help="白丸の凡例の言葉(既定「相手候補」)")
     ap.add_argument("--circle-each", action="store_true", help="赤丸を1頭ずつ付ける(まとめて1つにしない)")
+    ap.add_argument("--circle2-one", action="store_true", help="白丸を1頭ずつでなく大きな丸1つでまとめて囲む(既定は1頭ずつ)")
+    ap.add_argument("--circle-flat", action="store_true",
+                    help="赤丸をまとめて1つで囲むとき、傾けずに馬の固まりを囲む横長の楕円にする(既定は端の馬を結ぶ向きに傾ける)")
+    ap.add_argument("--legend-red", default="狙い", help="凡例の「赤丸＝…」の言葉(既定「狙い」。例「1〜3着」「前の6頭」)")
+    ap.add_argument("--legend-white", default=None, help="凡例の「白丸＝…」の言葉(既定は --aite-label)")
     ap.add_argument("--circle2", default="", help='相手を白い丸で囲む馬。"7:15,10,8"')
     ap.add_argument("--circle", default="", help='手で赤丸を付ける馬。"12:6,12,15;3:8"(R:馬番)')
     ap.add_argument("--no-trend", action="store_true", help="盤面の下の「過去の傾向」欄を出さない(既定は出す)")
@@ -2403,6 +2427,8 @@ def main() -> None:
     global YON_ALL, UCHI_UE, JITEN_OFF, NANKAN, OBI, NASHI_USHIRO, JOUKEN_USHIRO, FURUI_NASHI
     global AITE_LABEL, YON_NOTE
     AITE_LABEL = a.aite_label
+    global CIRCLE2_ONE, CIRCLE_FLAT, LEGEND_RED, LEGEND_WHITE
+    CIRCLE2_ONE, CIRCLE_FLAT, LEGEND_RED, LEGEND_WHITE = a.circle2_one, a.circle_flat, a.legend_red, a.legend_white
     YON_NOTE = a.yon_note
     NASHI_USHIRO = a.nashi_ushiro
     JOUKEN_USHIRO = a.jouken_ushiro
