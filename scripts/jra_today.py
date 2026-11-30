@@ -11,6 +11,7 @@
     python3 scripts/jra_today.py --date 2026-11-28 --no-fetch --furui-nashi    # 古い材料(近5走より前・2年以内の同条件の走)を使わない(config の furui_nashi も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-30 --no-fetch --yon-note       # 4コーナーの盤面の下の「前後＝…内外＝…」の注記を前のとおり出す(config の yon_note も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --base-noclass   # 時計の基準をクラスで分けない(config の base_noclass も持ち越す)
+    python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --base-class1    # 同じクラスの基準が1鞍でもそのまま使う(config の base_class1 も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-30 --kekka-tsuki               # 結果を前のとおり月の一覧だけからたどる(日付が変わると前日分が取れない)
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --kako-old       # 「過去の回」を前のとおり名前の部分一致だけで拾う(config の kako_old も持ち越す)
 
@@ -119,6 +120,7 @@ def main():
     ap.add_argument("--kako-old", action="store_true", help="「過去の回」を前のとおりレース名の部分一致だけで拾う(jra_tenkai_zu.py --kako-old)。朝の config の \"kako_old\" は mark_args で持ち越す")
     ap.add_argument("--yon-note", action="store_true", help="4コーナーの盤面の下の「前後＝…内外＝…」の注記を出す(jra_tenkai_zu.py --yon-note)。朝の config の \"yon_note\" は mark_args で持ち越す")
     ap.add_argument("--base-noclass", action="store_true", help="時計の基準をクラスで分けない(jra_tenkai_zu.py --base-noclass)。朝の config の \"base_noclass\" は mark_args で持ち越す")
+    ap.add_argument("--base-class1", action="store_true", help="同じクラスの基準の鞍が1鞍でもそのまま使う(jra_tenkai_zu.py --base-class1)。朝の config の \"base_class1\" は mark_args で持ち越す")
     ap.add_argument("--kekka-tsuki", action="store_true", help="結果を前のとおり月の一覧(pw01skl00)だけからたどる。日付が変わると前日分が取れないことがある")
     ap.add_argument("--no-fetch", action="store_true", help="結果を取りに行かず、作り直しだけ")
     a = ap.parse_args()
@@ -221,6 +223,8 @@ def main():
             cmd.append("--yon-note")
         if a.base_noclass and "--base-noclass" not in cmd:
             cmd.append("--base-noclass")
+        if a.base_class1 and "--base-class1" not in cmd:
+            cmd.append("--base-class1")
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             sys.stderr.write(r.stderr[-3000:])
