@@ -637,6 +637,7 @@ BASE_DAY = None   # --base-day: 時計の基準にする開催日(例 前日の�
 _UNSET = object()
 BASE_BABA_DIRT = _UNSET  # --base-baba-dirt: ダートの鞍の基準の馬場(指定が無ければ BASE_BABA)
 BASE_DAY_DIRT = _UNSET   # --base-day-dirt: ダートの鞍の基準の開催日(指定が無ければ BASE_DAY)
+BASE_NOCLASS = False     # --base-noclass: 時計の基準をクラスで分けない(2026-11-30 までの形)
 
 
 def _base_for(surface):
@@ -683,8 +684,20 @@ def estimate_times(rows, me, before, race_id):
             nl = min(len(d.get("lap") or []) for d in same)
             if nl:
                 out["laps"] = [st_.median(d["lap"][i] for d in same) for i in range(nl)]
-        if len(same) >= 3:   # 同じ開催・同じ距離が3鞍以上 → その実際の時計(中央値)をそのまま。クラスは見ない
-            out[k] = st_.median(target(d, k) for d in same)   # (福島芝1200 2026-11: 2歳未勝利〜OPで1:09.8〜1:10.7)
+        if len(same) >= 3:   # 同じ開催・同じ距離が3鞍以上 → その実際の時計(中央値)をそのまま
+            # (福島芝1200 2026-11: 2歳未勝利〜OPで1:09.8〜1:10.7)。
+            # 今日と同じクラス(新馬・未勝利・1勝・2勝・3勝・オープン)の鞍があればそれだけの中央値。
+            # 無い・今日か基準の鞍にクラス名が無いときは分けない(11/29 東京ダ1600 が全鞍 1:38.8 になった)。
+            # --base-noclass で前のとおりクラスを見ない
+            use, cls_used = same, None
+            kc = me.get("race_class")
+            if not BASE_NOCLASS and kc:
+                sc = [d for d in same if d.get("race_class") == kc]
+                if sc:
+                    use, cls_used = sc, kc
+            out[k] = st_.median(target(d, k) for d in use)
+            if cls_used:
+                out["base_class"] = (cls_used, len(use), len(same))
             continue
         if not prev:   # 当日の前の鞍が無い(前日に描く)ときは、同じ開催の前の開催日のずれ(ユーザー指摘 2026-11-13)
             prev = [target(d, k) - m.predict(d) for d in _meeting_rows(rows, me["place"], me["surface"], before)
@@ -2357,6 +2370,8 @@ def main() -> None:
     ap.add_argument("--base-time", help='時計の基準を手で決める(例 "1:11.8")。ラップ想定は出さない')
     ap.add_argument("--kikou", action="store_true", help="気候の札を出す(既定は出さない)")
     ap.add_argument("--base-day", help="時計の基準にする開催日 YYYY-MM-DD(カンマで複数)。同じ場・芝ダ・距離の実際の時計の中央値")
+    ap.add_argument("--base-noclass", action="store_true",
+                    help="時計の基準(同じ開催・同じ距離の実際の時計)をクラスで分けない(前のとおり)。既定は今日と同じクラスの鞍があればそれを優先")
     ap.add_argument("--base-baba", help="時計の基準にする馬場(良/稍/重/不、カンマで複数)")
     ap.add_argument("--base-day-dirt", help="ダートの鞍の基準の開催日(書式は --base-day。指定が無ければ芝と同じ、空文字なら日を絞らない)")
     ap.add_argument("--base-baba-dirt", help="ダートの鞍の基準の馬場(書式は --base-baba。指定が無ければ芝と同じ、空文字なら絞らない)")
@@ -2411,7 +2426,7 @@ def main() -> None:
     KOUHO_OFF = a.no_kouho
     global ZONE_FRONT, JOCKEY_STATS, STYLE
     STYLE = a.style
-    global BASE_DAY, BASE_BABA, BASE_DAY_DIRT, BASE_BABA_DIRT, SHOW_KIKOU, CIRCLE_EACH
+    global BASE_DAY, BASE_BABA, BASE_DAY_DIRT, BASE_BABA_DIRT, BASE_NOCLASS, SHOW_KIKOU, CIRCLE_EACH
     CIRCLE_EACH = a.circle_each
     global SHOW_TREND, KAKO_OLD
     SHOW_TREND = not a.no_trend
@@ -2420,6 +2435,7 @@ def main() -> None:
     ARE_OFF = a.no_arekata
     SHOW_KIKOU = a.kikou
     BASE_DAY = set(a.base_day.split(",")) if a.base_day else None
+    BASE_NOCLASS = a.base_noclass
     BASE_BABA = set(a.base_baba.split(",")) if a.base_baba else None
     BASE_DAY_DIRT = _UNSET if a.base_day_dirt is None else (set(a.base_day_dirt.split(",")) if a.base_day_dirt else None)
     BASE_BABA_DIRT = _UNSET if a.base_baba_dirt is None else (set(a.base_baba_dirt.split(",")) if a.base_baba_dirt else None)

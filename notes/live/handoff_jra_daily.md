@@ -21,3 +21,5 @@
 2. `python3 scripts/jra_kekka_zu.py --yoso --date D --place 東京,京都 --hyo` … 予想の図（発走より後の結果を外したデータ）に実際の1〜3着の赤丸
    → data/zu_png/YYYYMMDD/kekka/<場>_<R>R.png と照合表。4コーナーの盤面だけは `--yon-only`（<場>_<R>R_4kaku.png）
 3. 照合表と図を見て `notes/live/YYYYMMDD_jra_kensho.md` に「外したところ・どこで読み違えたか」を書く（CLAUDE.md 自己改善）
+   - 日付が変わったあとの前日分も `jra_today.py --date D` で取れる（2026-12-01 修正。今週の結果一覧 pw01sli00 から開催日のページをたどる。月の一覧 pw01skl00 は月が変わるとパラメータエラー、pw01skl10 には前日がまだ載らない）。前の取り方は `--kekka-tsuki`
+   - 推定時計（同じ開催・同じ距離が3鞍以上で実際の時計の中央値を使うとき）は、今日と同じクラスの基準日の鞍があればそれだけで取る（2026-12-01。クラス名が無い鞍は分けない）。前のとおりクラスを見ないのは `--base-noclass`（jra_today/jra_morning も同名、config は "base_noclass"）

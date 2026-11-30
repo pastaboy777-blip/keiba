@@ -10,9 +10,12 @@
     python3 scripts/jra_today.py --date 2026-11-23 --no-fetch --jouken-ushiro  # 条件の材料なしの馬を特別扱いしない(config の jouken_ushiro も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-28 --no-fetch --furui-nashi    # 古い材料(近5走より前・2年以内の同条件の走)を使わない(config の furui_nashi も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-30 --no-fetch --yon-note       # 4コーナーの盤面の下の「前後＝…内外＝…」の注記を前のとおり出す(config の yon_note も持ち越す)
+    python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --base-noclass   # 時計の基準をクラスで分けない(config の base_noclass も持ち越す)
+    python3 scripts/jra_today.py --date 2026-11-30 --kekka-tsuki               # 結果を前のとおり月の一覧だけからたどる(日付が変わると前日分が取れない)
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --kako-old       # 「過去の回」を前のとおり名前の部分一致だけで拾う(config の kako_old も持ち越す)
 
-1) 結果ページ(月 → 開催日 → レース)から、その日の終わった鞍を data/jra/races.jsonl に足す(3秒間隔、済みは飛ばす)
+1) 結果ページ(今週の一覧＋月の一覧 → 開催日 → レース)から、その日の終わった鞍を data/jra/races.jsonl に足す(3秒間隔、済みは飛ばす)
+   日付が変わったあとの前日分も今週の一覧から取れる。--kekka-tsuki で前のとおり月の一覧(pw01skl00)だけ
 2) data/jra/all_YYYYMMDD.jsonl = 出馬表(data/jra/shutuba_YYYYMMDD.jsonl。先頭) + 取り込み後の races.jsonl
    - 出馬表の行を先に置く: jra_tenkai_zu.py は同じ race_id の最初の行をその鞍として使うので、
      終わった鞍も予想は出馬表の行で組まれ、結果(実際の頭数・馬場・着順)は混ざらない。
@@ -31,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -45,16 +49,45 @@ from jra_morning import BABA_LONG, base_args, kouho_path, kouho_report, parse_ba
 from nankeiba.scraping.jra_official import links, month_checksums, parse_race, race_id_of  # noqa: E402
 
 
-def fetch_results(ymd: str, data: Path) -> int:
+def day_pages(f, ymd: str, month_only: bool = False) -> list[str]:
+    """指定日の開催日ページ(pw01srl…YYYYMMDD/XX)の cname を返す。
+
+    既定: 今週の結果一覧(pw01sli00。直近数週の開催日が並ぶ)と月の一覧の両方から集める。
+    月の一覧は pw01skl00(今月)/pw01skl10(過ぎた月)の両方を試す。
+    日付が12/1に変わると 11月の pw01skl00 は「パラメータエラー」になり、pw01skl10 にはまだ
+    前日(11/30)の開催日が載っていなかった(2026-12-01 確認)。今週の一覧には載っている。
+    month_only=True(--kekka-tsuki)は前のとおり pw01skl00 の月の一覧だけ。"""
+    search = f.post(H.SEARCH)
+    ck = month_checksums(search)
+    yymm = ymd[2:6]
+    if month_only:
+        return [d for d in links(f.post(f"pw01skl00{ymd[:6]}/{ck[yymm]}"), "pw01srl") if ymd in d]
+    days = set()
+    for sli in sorted(set(re.findall(r"(pw01sli00/[0-9A-F]{2})", search))):
+        days |= {d for d in links(f.post(sli), "pw01srl") if d[-11:-3] == ymd}
+    if yymm in ck:
+        for pre in ("pw01skl00", "pw01skl10"):
+            h = f.post(f"{pre}{ymd[:6]}/{ck[yymm]}")
+            if "パラメータエラー" in h:
+                continue
+            days |= {d for d in links(h, "pw01srl") if d[-11:-3] == ymd}
+            break
+    # 同じ開催日が別のチェックサムで重なっても、開催(場・回・日)ごとに1つにする
+    by_kai = {}
+    for d in sorted(days):
+        by_kai.setdefault(d.split("/")[0][9:], d)
+    return sorted(by_kai.values())
+
+
+def fetch_results(ymd: str, data: Path, month_only: bool = False) -> int:
     have = {json.loads(l)["race_id"] for l in open(data) if l.strip()}
     f = H.Fetcher(3.0)
-    ck = month_checksums(f.post(H.SEARCH))
-    yymm = ymd[2:6]
     new = 0
+    days = day_pages(f, ymd, month_only)
+    if not days:
+        print(f"{ymd} の開催日ページが見つかりません(今週の一覧・月の一覧とも)", file=sys.stderr)
     with data.open("a", encoding="utf-8") as fo:
-        for day in links(f.post(f"pw01skl00{ymd[:6]}/{ck[yymm]}"), "pw01srl"):
-            if ymd not in day:
-                continue
+        for day in days:
             for c in links(f.post(day), "pw01sde"):
                 rid = race_id_of(c)
                 if not rid or c[-11:-3] != ymd or rid in have:
@@ -85,6 +118,8 @@ def main():
     ap.add_argument("--furui-nashi", action="store_true", help="古い材料を使わない(jra_tenkai_zu.py --furui-nashi)。朝の config の \"furui_nashi\" は mark_args で持ち越す")
     ap.add_argument("--kako-old", action="store_true", help="「過去の回」を前のとおりレース名の部分一致だけで拾う(jra_tenkai_zu.py --kako-old)。朝の config の \"kako_old\" は mark_args で持ち越す")
     ap.add_argument("--yon-note", action="store_true", help="4コーナーの盤面の下の「前後＝…内外＝…」の注記を出す(jra_tenkai_zu.py --yon-note)。朝の config の \"yon_note\" は mark_args で持ち越す")
+    ap.add_argument("--base-noclass", action="store_true", help="時計の基準をクラスで分けない(jra_tenkai_zu.py --base-noclass)。朝の config の \"base_noclass\" は mark_args で持ち越す")
+    ap.add_argument("--kekka-tsuki", action="store_true", help="結果を前のとおり月の一覧(pw01skl00)だけからたどる。日付が変わると前日分が取れないことがある")
     ap.add_argument("--no-fetch", action="store_true", help="結果を取りに行かず、作り直しだけ")
     a = ap.parse_args()
     ymd = a.date.replace("-", "")
@@ -93,7 +128,7 @@ def main():
     over_t, over_d = parse_baba(a.baba), parse_baba(a.baba_dirt)
     if not a.no_fetch:
         try:
-            print(f"新しく取り込んだ鞍 {fetch_results(ymd, data)}")
+            print(f"新しく取り込んだ鞍 {fetch_results(ymd, data, a.kekka_tsuki)}")
         except Exception as e:   # 取れなくても図の作り直しはする
             print(f"結果の取り込みに失敗: {e!r}", file=sys.stderr)
 
@@ -184,6 +219,8 @@ def main():
             cmd.append("--kako-old")
         if a.yon_note and "--yon-note" not in cmd:
             cmd.append("--yon-note")
+        if a.base_noclass and "--base-noclass" not in cmd:
+            cmd.append("--base-noclass")
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             sys.stderr.write(r.stderr[-3000:])
