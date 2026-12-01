@@ -1192,11 +1192,27 @@ LEFT_TURN = {"東京", "新潟", "中京"}
 FRONT_OVERRIDE: dict = {}   # 例 {("東京", "芝", 1400): False}(右が前)。2026-11-14 東京芝1400を一度右に戻したが、ユーザーが取り消し
 
 
+# 1周の長さ・直線からの計算では向こう正面スタート扱いになるが、通過順の最初(1角)は正面の直線から入るコース。
+# 2026-12-01 点検: 通過順が4つ(1〜4角)取られている鞍で計算が「向こう正面」になるもの
+#   ・阪神芝2000 … 内回りで正面スタート(COURSE_LAP は外回りの1周なので外れる)
+#   ・中山芝2200 … 外回りで正面スタート(内回りの1周で測ると直線+200を少し超える)
+#   ・1周を超える向こう正面・3角スタート(中山芝2500・中山ダ2400/2500・阪神芝3000 ほか)… 1周目の3・4角は
+#     通過順に入らず、記録の最初は正面を通ったあとの1角
+# --home-old で前の計算だけに戻す
+HOME_FIX = {("阪神", "芝", 2000), ("中山", "芝", 2200), ("中山", "芝", 2500), ("中山", "ダ", 2400), ("中山", "ダ", 2500),
+            ("阪神", "芝", 3000), ("中京", "芝", 3000), ("京都", "芝", 3000), ("京都", "芝", 3200), ("東京", "芝", 3400),
+            ("新潟", "ダ", 2500), ("新潟", "芝", 2200), ("福島", "芝", 2600), ("福島", "ダ", 2400), ("小倉", "芝", 2600),
+            ("小倉", "ダ", 2400), ("札幌", "芝", 2600), ("札幌", "ダ", 2400), ("函館", "芝", 2600), ("函館", "ダ", 2400)}
+HOME_OLD = False
+
+
 def starts_on_homestretch(place, surface, dist):
     """スタートが正面(ゴール前の直線〜4角の手前)か。front_is_left と同じ判定(r = dist % 1周、r <= 直線+200)。
-    分からないコースは None。"""
+    HOME_FIX のコースは正面扱い(通過順の最初の角に正面の直線から入る)。分からないコースは None。"""
     if (place, surface) not in COURSE_LAP or not dist:
         return None
+    if not HOME_OLD and (place, surface, dist) in HOME_FIX:
+        return True
     lap, home = COURSE_LAP[(place, surface)]
     r = dist % lap if dist > lap else dist
     return r <= home + 200
@@ -1215,9 +1231,7 @@ def front_is_left(place, surface, dist):
         return FRONT_OVERRIDE[(place, surface, dist)]
     if (place, surface) not in COURSE_LAP or not dist:
         return False
-    lap, home = COURSE_LAP[(place, surface)]
-    r = dist % lap if dist > lap else dist
-    homestretch = r <= home + 200
+    homestretch = starts_on_homestretch(place, surface, dist)
     return (not homestretch) if place in LEFT_TURN else homestretch
 
 
@@ -2387,6 +2401,8 @@ def main() -> None:
                     help='4コーナー(直線を向いたところ)の盤面をもう1枚出す R。"12" や "3,12"、値なしか "all" で全鞍(既定は出さない)')
     ap.add_argument("--uchi-ue", action="store_true",
                     help="kawa の盤面を常に内(ラチ側)が上にする(507db35 より前の向き。既定は内外をスタンドから見た向きに合わせる)")
+    ap.add_argument("--home-old", action="store_true",
+                    help="最初のコーナーの向き・見出しを前の計算だけで決める(HOME_FIX を使わない。阪神芝2000・中山芝2200/2500 などが向こう正面扱いに戻る)")
     ap.add_argument("--nankan", action="store_true",
                     help="南関の図と同じ見せ方(鞍の先頭に 逃げ馬/道中で順位が上がる/上がり/穴 道中で下げない の見出し、"
                          "--yon と組み合わせる想定。既定は出さない)")
@@ -2458,6 +2474,8 @@ def main() -> None:
     JOUKEN_USHIRO = a.jouken_ushiro
     FURUI_NASHI = a.furui_nashi
     UCHI_UE = a.uchi_ue
+    global HOME_OLD
+    HOME_OLD = a.home_old
     NANKAN = a.nankan
     OBI = a.obi
     JITEN_OFF = a.no_jiten
