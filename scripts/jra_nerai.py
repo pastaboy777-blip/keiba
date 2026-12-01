@@ -18,7 +18,7 @@
     芝 : 4角中団(相対0.35〜0.75)で上がり3位内 → 終い候補 の順 → 赤2頭。白は残り＋逃げ馬
     ダ : 4角前1/3かつ上がり3位内を上がり順 → 赤2頭。白は残り＋逃げ馬
     重賞の芝(JRA公式の鞍ページのグレード表記): ペースを1段速めに見て、4角中団〜後ろ(相対0.35以上)で
-         赤でない馬の上がり最上位を白の先頭に必ず入れる(CLAUDE.md 自己改善)
+         赤でない馬の上がり最上位を白の先頭に必ず入れる(CLAUDE.md 自己改善。2026-12-01〜 東京・京都も。--juushou-old で外す)
     内回り/外回り(中山・阪神・新潟)は理由の欄に書くだけで、選び方は変えない
     東京ダの決まり(4角1〜up番手)は東京だけ。上がりは東京・京都と同じく展開図の予想の上がり順位
   白は3頭まで。材料なしの馬(過去走なし・条件の材料なし)は、白に空きがあれば白に入れ、入らなければ「切らず枠外」と理由に書く。
@@ -46,6 +46,9 @@
   --marks PATH        読み書きする marks(既定 scripts/daily/marks_YYYYMMDD.json。確かめるときに写しへ書く)
   --png               書いたあとで丸付きの図を出す → data/zu_png/YYYYMMDD/nerai/<場>_<R>R.png(HTML も同じ所)
   --png-only          選ばずに、今の marks の赤白で図だけ出す
+  --no-oginai         補いをしない(前のとおり)。補い(2026-12-01〜)は、条件に合う馬が1頭もいなくて赤が空になる鞍だけ、
+                      芝=4角前2/3(相対0.67以内、pos では 0.33以上)、ダ=4角前1/2 の中で予想の上がり最上位を赤1頭にして理由に「（補い）」
+  --juushou-old       重賞の芝の白(中団〜後ろの上がり上位を白の先頭に必ず)を東京・京都には入れない(前のとおり。2026-12-01〜は全場)
   --zu-extra          図だけに足す jra_tenkai_zu.py の引数(例 "--circle2-one --legend-white 相手")
 
 marks に書く形(場ごと): {"circle": "R:赤;…", "circle2": "R:白;…", "circle_each": true,
@@ -221,13 +224,13 @@ def kyoto_soto(ymd: str, races: list[dict]) -> dict[int, bool]:
     return out
 
 
-def course_grade(place: str, ymd: str, races: list[dict]) -> tuple[dict[int, str], dict[int, str]]:
+def course_grade(place: str, ymd: str, races: list[dict], grade_only: bool = False) -> tuple[dict[int, str], dict[int, str]]:
     """京都・東京以外の場の芝の鞍 → (R → 「外回り」「内回り」など, R → グレード)。
     キャッシュ data/jra/course_YYYYMMDD.json(コース表記)・data/jra/grade_YYYYMMDD.json(グレード)。"""
     cp, gp = JRA / f"course_{ymd}.json", JRA / f"grade_{ymd}.json"
     cache = json.loads(cp.read_text(encoding="utf-8")) if cp.exists() else {}
     gcache = json.loads(gp.read_text(encoding="utf-8")) if gp.exists() else {}
-    table, stop = SOTO_TABLE.get(place, (None, ()))
+    table, stop = (None, ()) if grade_only else SOTO_TABLE.get(place, (None, ()))
     need = {r["race_id"]: r for r in races}
     want_c = {k for k in need if table is not None and k not in cache}
     want_g = {k for k, r in need.items() if r.get("race_class") in (None, "", "オープン") and k not in gcache}
@@ -266,7 +269,8 @@ def course_grade(place: str, ymd: str, races: list[dict]) -> tuple[dict[int, str
 
 
 # ---- 選び方(旧 pick.py) ----------------------------------------------------------------------
-def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grade: str = "", lab: str = "") -> dict:
+def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grade: str = "", lab: str = "",
+         oginai: bool = True, juushou_tk: bool = True) -> dict:
     rno, sf, n, nk = int(r["rno"]), r["surface"], r["n"], r["n_known"]
     hs = [h for h in r["horses"] if h["ub"] not in drop]
     kn = [h for h in hs if h["o4"]]
@@ -312,6 +316,14 @@ def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grad
     front_ng -= drop
     cu = [h["ub"] for h in cand]
     red = [u for u in cu if not (old and u in front_ng)][:2]   # 11/28 以降: 逃げ馬も条件を満たせば赤。白の埋め(front_ng)は前のとおり
+    oginai_why = ""
+    if oginai and not red:   # 補い(2026-12-01〜): 条件に合う馬が1頭もいない鞍だけ。芝=4角前2/3、ダ=4角前1/2 の上がり最上位
+        lim = 2 / 3 if sf == "芝" else 0.5
+        og = sorted([h for h in kn if rel(h) <= lim and h["ag"]], key=lambda h: (h["ag"], h["o4"]))
+        if og:
+            red = [og[0]["ub"]]
+            cu = [u for u in cu if u != red[0]]
+            oginai_why = f"／（補い）条件に合う馬なし→4角前{'2/3' if sf == '芝' else '1/2'}の上がり最上位{M[red[0]]}を赤"
     white = []
     if place == "京都" and sf == "ダ" and nige and nige not in red and nige not in drop:
         white.append(nige)
@@ -319,8 +331,8 @@ def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grad
     if front_ng:
         white += [u for u in sorted(front_ng, key=lambda u: u != nige) if u not in red and u not in white]
     white = white[:3]
-    why = rule
-    if place not in RULE_PLACES and sf == "芝" and grade and grade[0] == "G":   # 重賞の芝: 中団〜後ろの上がり上位を白に必ず
+    why = rule + oginai_why
+    if (place not in RULE_PLACES or juushou_tk) and sf == "芝" and grade and grade[0] == "G":   # 重賞の芝: 中団〜後ろの上がり上位を白に必ず
         ush = sorted([h for h in kn if rel(h) >= 0.35 and h["ub"] not in red], key=lambda h: (ag(h), -h["o4"]))
         if ush:
             u = ush[0]["ub"]
@@ -396,6 +408,8 @@ def main() -> None:
     ap.add_argument("--png", action="store_true")
     ap.add_argument("--png-only", action="store_true")
     ap.add_argument("--zu-extra", default="")
+    ap.add_argument("--no-oginai", action="store_true")
+    ap.add_argument("--juushou-old", action="store_true")
     a = ap.parse_args()
     ymd = a.date.replace("-", "")
     morning = json.loads((JRA / f"morning_{ymd}.json").read_text(encoding="utf-8"))["places"]
@@ -418,15 +432,17 @@ def main() -> None:
             if p == "京都" and any(r["surface"] == "芝" for r in rows):
                 sb = [json.loads(line) for line in (JRA / f"shutuba_{ymd}.jsonl").open(encoding="utf-8") if line.strip()]
                 soto = kyoto_soto(ymd, [x for x in sb if x["place"] == p and x["surface"] == "芝"])
-            elif p not in RULE_PLACES and any(r["surface"] == "芝" for r in rows):
+            if (p not in RULE_PLACES or not a.juushou_old) and any(r["surface"] == "芝" for r in rows):
                 sb = [json.loads(line) for line in (JRA / f"shutuba_{ymd}.jsonl").open(encoding="utf-8") if line.strip()]
-                lab, grade = course_grade(p, ymd, [x for x in sb if x["place"] == p and x["surface"] == "芝"])
+                lab, grade = course_grade(p, ymd, [x for x in sb if x["place"] == p and x["surface"] == "芝"],
+                                          grade_only=p in RULE_PLACES)
             nerai = marks.setdefault("nerai", {}).setdefault(p, {})
             races = nerai.setdefault("races", {})
             shiro = {}
             for r in sorted(rows, key=lambda r: int(r["rno"])):
                 rno = int(r["rno"])
-                x = pick(p, r, soto.get(rno), a.nige_shiro, drop.get((p, rno), set()), grade.get(rno, ""), lab.get(rno, ""))
+                x = pick(p, r, soto.get(rno), a.nige_shiro, drop.get((p, rno), set()), grade.get(rno, ""), lab.get(rno, ""),
+                         oginai=not a.no_oginai, juushou_tk=not a.juushou_old)
                 key, cur = str(rno), races.get(str(rno), {})
                 note = ""
                 if (p, rno) in force:
