@@ -774,6 +774,29 @@ def mikata(dist, rows, choku=False):
     return ''.join(s)
 
 
+# ★★ 2026-12-01、横位置に「最初の角」と「人気」を少し混ぜる（ユーザーの指示「隊列図の精度を上げて！」）。
+#   大井3年分 1,681鞍（全頭に過去走のある鞍）で比べた結果 ──
+#     直線の図   … 4角0.7＋最初の角0.3 を作り、人気の目安を0.2混ぜる
+#                  位置のずれ 0.2186→0.2129、4角先頭の的中 33.0→34.3%、前3頭の一致 1.66→1.70頭
+#     スタートの図 … 最初の角に人気の目安を0.15混ぜる
+#                  位置のずれ 0.2083→0.2058、先頭の的中 34.3→34.6%
+#   人気の目安は大井3年分の「人気ごとの4角の平均」0.22＋0.044×(人気−1)（12番人気以下は0.70）。
+#   人気が入っていない（前日の）出馬表では人気は混ぜない（直線の図の「4角0.7＋最初の角0.3」は効く）。
+#   `--no-ninmix` で直す前に戻る（バイト単位で同じことを確認）。
+NINMIX = True
+
+
+def _mix(p, p1, nin, choku):
+    if not NINMIX or p is None:
+        return p
+    if choku and p1 is not None:
+        p = 0.7 * p + 0.3 * p1
+    if nin:
+        w = 0.2 if choku else 0.15
+        p = (1 - w) * p + w * (0.22 + 0.044 * (min(int(nin), 12) - 1))
+    return p
+
+
 def row_of(h, dist, od, ven=None):
     """★ `ven` は 2026-11-15 に足した（地点をそろえるため・上の NCOR の★★）。
       渡さないと（`ninki.py` など外から3つで呼ぶ経路）**地点を混ぜる従来のまま**になる。"""
@@ -834,8 +857,10 @@ def row_of(h, dist, od, ven=None):
                 #   代表値の出し方（pos_of）は1枚目とまったく同じにそろえる（上の CHOKU の★★）。
                 #   OLD_C4 を先に見ているので `--c4` / `--old` の経路は1バイトも変わらない。
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
-                     else (pos_of(c4) if c4 else pos_of(c1)) if CHOKU
-                     else (pos_of(c1) if c1 else pos_of(c4))),
+                     else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
+                               (o.get('nin') or h.get('nin')), True) if CHOKU
+                     else _mix(pos_of(c1) if c1 else pos_of(c4), None,
+                               (o.get('nin') or h.get('nin')), False)),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
                 pos_c1=(pos_of(c1) if c1 else (pos_of(c4) if c4 else None)),
@@ -1254,7 +1279,7 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, NINMIX
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1269,6 +1294,7 @@ def main():
     FURYO_ALL = '--furyo-soto-all' in a
     KEIKOU = '--keikou' in a
     SENTE4 = '--sente4' in a
+    NINMIX = '--no-ninmix' not in a
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
