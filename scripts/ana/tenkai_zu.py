@@ -515,6 +515,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 #   それまで使い捨てのスクリプトで後から足していた3つを、本体の口にした。
 #   **どれも付けなければ出力はこれまでと1バイトも変わらない。**
 #     --obi     図を前から3等分して「前の帯／中の帯／後ろの帯」を敷く
+#     --obi-naka-off  「中の帯」の名前だけ出さない（色と境目の線は残る）
 #     --nige    見出しの下に「逃げ馬」の行（最初の角の図で先頭に置いた馬）
 #     --age     見出しの下に「道中で順位が上がる（上げ幅つき）」と「上がり1・2・3位」
 #     --anatag  **穴の札**。人気薄で、近走で道中の位置を下げていない馬を目立たせる
@@ -523,6 +524,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 #                6人気以下のうち gain>=0 が17.5%(57頭中10)、gain<0 が6.7%(30頭中2)）
 OBI = False              # --obi
 OBI_NONAME = False       # --obi-noname（帯の名前を出さない。色と境目の線は残る）
+OBI_NAKA = True          # --obi-naka-off で「中の帯」の名前だけ出さない（2026-12-01）
 NIGE = False             # --nige
 AGE = False              # --age
 ANATAG = False           # --anatag
@@ -1113,6 +1115,12 @@ def obi(cells, left_front, label=True):
     #   帯の色と境目の線は残して、名前（前の帯 5頭 …）だけ出さない口。
     if label:
         for cls, lo, hi, lab in seg:
+            # ★ 2026-12-01、ユーザーの指示 ──「中の帯消して」「文字ね」。
+            #   **色と境目の線は残して、真ん中の帯の名前だけ**出さない口
+            #   `--obi-naka-off`。`--obi-noname`（3つとも消す）とは別。
+            #   **既定は出す（＝直す前と同じ）。** 付けなければ出力はバイト単位で同じ。
+            if cls == 'b' and not OBI_NAKA:
+                continue
             h += '<div class="obiT %s" style="left:%dpx">%s</div>' % (cls, lo + 10, lab)
     return h
 
@@ -1284,7 +1292,7 @@ def main():
     global OLD_C4, OLD_NOMB, POS_MEDIAN, FUTATSU, SWAPDU, NOPAST_CENTER
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
-    global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
+    global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, OBI_NAKA, NIGE, AGE, ANATAG, ANA_NIN
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, POS_TRIM, NCOR_REAL
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
@@ -1293,6 +1301,7 @@ def main():
     # ★ 2026-11-17 に足した4つ（上の OBI の★★）。付けなければ出力は変わらない。
     OBI = '--obi' in a
     OBI_NONAME = '--obi-noname' in a   # 帯の名前を出さない
+    OBI_NAKA = '--obi-naka-off' not in a   # 中の帯だけ消す（2026-12-01）
     NIGE = '--nige' in a
     AGE = '--age' in a
     ANATAG = '--anatag' in a
