@@ -516,6 +516,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 #   **どれも付けなければ出力はこれまでと1バイトも変わらない。**
 #     --obi     図を前から3等分して「前の帯／中の帯／後ろの帯」を敷く
 #     --obi-naka-off  「中の帯」の名前だけ出さない（色と境目の線は残る）
+#     --c4-saki  直線の図の先頭だけ「1枚目でも直線でも3番以内で1枚目が前」の馬にする（既定オフ）
 #     --nige    見出しの下に「逃げ馬」の行（最初の角の図で先頭に置いた馬）
 #     --age     見出しの下に「道中で順位が上がる（上げ幅つき）」と「上がり1・2・3位」
 #     --anatag  **穴の札**。人気薄で、近走で道中の位置を下げていない馬を目立たせる
@@ -525,6 +526,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 OBI = False              # --obi
 OBI_NONAME = False       # --obi-noname（帯の名前を出さない。色と境目の線は残る）
 OBI_NAKA = True          # --obi-naka-off で「中の帯」の名前だけ出さない（2026-12-01）
+C4_SAKI = False          # --c4-saki で直線の図の先頭だけ入れ替える（2026-12-01・既定オフ）
 NIGE = False             # --nige
 AGE = False              # --age
 ANATAG = False           # --anatag
@@ -1292,12 +1294,13 @@ def main():
     global OLD_C4, OLD_NOMB, POS_MEDIAN, FUTATSU, SWAPDU, NOPAST_CENTER
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
-    global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, OBI_NAKA, NIGE, AGE, ANATAG, ANA_NIN
+    global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, OBI_NAKA, C4_SAKI, NIGE, AGE, ANATAG, ANA_NIN
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, POS_TRIM, NCOR_REAL
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
     CHOKU = '--chokusen' in a
+    C4_SAKI = '--c4-saki' in a        # 直線の図の先頭だけ入れ替える（上の C4_SAKI の★★）
     # ★ 2026-11-17 に足した4つ（上の OBI の★★）。付けなければ出力は変わらない。
     OBI = '--obi' in a
     OBI_NONAME = '--obi-noname' in a   # 帯の名前を出さない
@@ -1408,6 +1411,24 @@ def main():
                 r['uchi'], r['mbtag'] = min(r['uchi'], .32), '外（指定）'
             elif r['ub'] in uchi_sp.get(R, ()):
                 r['uchi'], r['mbtag'] = max(r['uchi'], .68), '内（指定）'
+        # ★★ 2026-12-01、`--c4-saki`（既定オフ）。**直線の図の先頭だけ**を、
+        #   「1枚目でも直線でも3番以内に入っている馬のうち、1枚目がいちばん前の馬」にする。
+        #   その馬と、いま先頭に置いている馬の pos を**入れ替える**だけ（他の馬は動かない）。
+        #
+        #   根拠 ── 浦和4日＋大井2日の68鞍。**大井でだけ効く。**
+        #     大井(24鞍) 4角1番手 5→8、上位2頭に3着内 19/24 のまま、ずれ 0.2225→0.2206
+        #     浦和(44鞍) 4角1番手 15/44 のまま、上位2頭に3着内 37→36、ずれ +0.001
+        #   理由はルール91 ──「最初の角1番手」がそのまま「4角1番手」だった率が
+        #     **大井 91.7%・91.7%** に対し **浦和 70.0/75.0/66.7/60.0%**。
+        #   大井2日・+3鞍なので**既定は変えていない**（ルール31★）。
+        if CHOKU and C4_SAKI:
+            q = [x for x in rows if x.get('pos') is not None and x.get('pos_c1') is not None]
+            if len(q) >= 3:
+                s1 = sorted(q, key=lambda x: x['pos_c1'])[:3]
+                s4 = sorted(q, key=lambda x: x['pos'])[:3]
+                c = [x for x in s1 if x in s4]
+                if c and c[0] is not s4[0]:
+                    c[0]['pos'], s4[0]['pos'] = s4[0]['pos'], c[0]['pos']
         for i, r in enumerate(sorted([x for x in rows if x['l'] is not None],
                                      key=lambda x: x['l']), 1):
             r['srank'] = i
