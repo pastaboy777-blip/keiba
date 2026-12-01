@@ -786,14 +786,31 @@ def mikata(dist, rows, choku=False):
 NINMIX = True
 
 
-def _mix(p, p1, nin, choku):
+# ★ 2026-12-01 夜、過去走の本数で人気の目安への寄せ方を変える（CLAUDE.md ルール89）。
+#   12/1 に図で後ろに置いて実際は4角で前だった4頭は、過去走が0〜2本だった
+#   （3R⑤ 2本・8R⑥ 1本・10R⑤ 0本）。1〜2本の位置に図が引っぱられていた。
+#   寄せる重み = k/(本数+k)。k はスタート1.5・直線3（大井3年分1,694鞍で選んだ）。
+#   過去走なしでも人気が入っていれば人気の目安に置く（「過去走なし」の札はそのまま）。
+#   `--no-shrink` でルール87の形（重み0.15／0.2固定・過去走なしは鞍の中央）に戻る。
+SHRINK = True
+SHRINK_K = {False: 1.5, True: 3.0}
+
+
+def _prior(nin):
+    return 0.22 + 0.044 * (min(int(nin), 12) - 1)
+
+
+def _mix(p, p1, nin, choku, n=None):
     if not NINMIX or p is None:
         return p
     if choku and p1 is not None:
         p = 0.7 * p + 0.3 * p1
     if nin:
-        w = 0.2 if choku else 0.15
-        p = (1 - w) * p + w * (0.22 + 0.044 * (min(int(nin), 12) - 1))
+        if SHRINK and n:
+            w = SHRINK_K[choku] / (n + SHRINK_K[choku])
+        else:
+            w = 0.2 if choku else 0.15
+        p = (1 - w) * p + w * _prior(nin)
     return p
 
 
@@ -858,9 +875,9 @@ def row_of(h, dist, od, ven=None):
                 #   OLD_C4 を先に見ているので `--c4` / `--old` の経路は1バイトも変わらない。
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
                      else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
-                               (o.get('nin') or h.get('nin')), True) if CHOKU
+                               (o.get('nin') or h.get('nin')), True, len(c4) or len(c1)) if CHOKU
                      else _mix(pos_of(c1) if c1 else pos_of(c4), None,
-                               (o.get('nin') or h.get('nin')), False)),
+                               (o.get('nin') or h.get('nin')), False, len(c1) or len(c4))),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
                 pos_c1=(pos_of(c1) if c1 else (pos_of(c4) if c4 else None)),
@@ -902,6 +919,12 @@ def _arrange(rows, swap=(), noswap=False):
     #   馬番の昇順に等間隔で中央の前後へずらす ── **乱数を使っていないので毎回同じ図**。
     #   並びの順（馬番の昇順）は中央に重ねていたときと同じで、横だけが少し散る。
     #   `--nopast-center` で元の「全部中央」に戻る。
+    # ★ 2026-12-01 夜（ルール89）、過去走なしでも人気が入っていれば人気の目安に置く。
+    #   位置だけ決めて札（過去走なし）は残す。`--no-shrink` / `--no-ninmix` で従来の中央に戻る。
+    if SHRINK and NINMIX and not OLD_C4:
+        for r in rows:
+            if r['pos'] is None and r.get('nin'):
+                r['pos'], r['nopos'] = _prior(r['nin']), True
     npw = sorted((r for r in rows if r['pos'] is None), key=lambda r: r['ub'])
     step = (0 if (NOPAST_CENTER or len(npw) < 2) else
             min(NOPAST_STEP, NOPAST_MAX / (len(npw) - 1)))
@@ -1279,7 +1302,7 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, NINMIX
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, NINMIX, SHRINK
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1295,6 +1318,7 @@ def main():
     KEIKOU = '--keikou' in a
     SENTE4 = '--sente4' in a
     NINMIX = '--no-ninmix' not in a
+    SHRINK = '--no-shrink' not in a
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
