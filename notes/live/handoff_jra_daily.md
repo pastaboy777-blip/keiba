@@ -3,6 +3,29 @@
 スクラッチパッドで回していた手順（pick.py・dump.py・nerai_png.py・yoso.py・tab.py・shot4.js・zu_maru.py）を本体の道具に移した。
 使い方の詳細は各スクリプトの冒頭。見るのはその日だけ（CLAUDE.md 最優先ルール）。人気・オッズは予想に使わない。
 
+## コマンド1つで回す（2026-12-01〜 `scripts/jra_day.py`）
+
+既定はこの3つ。中身は下の「旧来の手順」のスクリプトを順に呼ぶだけ。`--dry-run` で何を呼ぶかだけ出る。
+
+- **前日** `python3 scripts/jra_day.py zenjitsu --date D`
+  出馬表 → 馬番が全鞍に入っているか確認（入っていなければ、入っている鞍・入っていない鞍を出して止まる。推測で振らない）
+  → kb（どの鞍も3頭以下＝ログイン切れの形なら、その旨を出し途中データを退避して kb なしで続ける）
+  → 馬場（JRA公式の馬場情報 JSON に D の分があればそれ、無ければ直近の発表、無ければ races.jsonl のその場の直近7日の開催の最終鞍、無ければ良。根拠を表示。`--baba` で手で決めた場はそれ）
+  → `jra_morning.py --nankan --yon all` → `jra_nerai.py` → `jra_nerai.py --png-only`
+  → 各場の11R・12Rの PNG のパスと狙い一覧（R・芝ダ距離・赤・白）
+- **当日** `python3 scripts/jra_day.py tojitsu --date D`
+  馬場情報を取り直し、朝（morning_YYYYMMDD.json）と違う場だけ `jra_today.py --baba …` を付けて作り直す（結果の取り込み `--png` も同じ呼び出し）
+  → `jra_kekka_zu.py --yoso --hyo` → 照合の集計（ペースの当たり・4角先頭の1着・場芝ダの3着内の4角・赤/白の3着内と1着の分子/分母）
+- **翌日** `python3 scripts/jra_day.py kensho --date D`
+  `jra_today.py` で12Rまで取り込み（取れていない鞍を表示）→ `jra_kekka_zu.py --yoso --hyo`
+  → `notes/live/YYYYMMDD_jra_kensho.md` に下書き（既にあれば上書きせず `_shita.md`。`--out` で行き先指定）。
+  自動で書くのは鞍ごとの1〜3着・集計・場芝ダのまとめ・赤白だけ。「外したところと読み違い」「次に向けて」は人が書く（CLAUDE.md 自己改善）
+
+JRA公式は3秒以上・競馬ブックは5秒以上あけ、403/429/503 で止める（kb だけは kb なしで続ける）。kb.conf の中身は出さない。
+狙い（jra_nerai.py）は東京・京都だけ対応。ほかの場は図までで、狙い一覧は「狙いなし」と出る。
+
+# 旧来の手順（1本ずつ回すとき）
+
 ## 前日
 
 1. `python3 scripts/jra_shutuba.py --date D` … 出馬表 → data/jra/shutuba_YYYYMMDD.jsonl
