@@ -517,6 +517,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 #     --obi     図を前から3等分して「前の帯／中の帯／後ろの帯」を敷く
 #     --obi-naka-off  「中の帯」の名前だけ出さない（色と境目の線は残る）
 #     --c4-saki  直線の図の先頭だけ「1枚目でも直線でも3番以内で1枚目が前」の馬にする（既定オフ）
+#     --c4-bure  直線の図の pos を、その馬の過去走のばらつきで真ん中へ寄せる（既定オフ）
 #     --nige    見出しの下に「逃げ馬」の行（最初の角の図で先頭に置いた馬）
 #     --age     見出しの下に「道中で順位が上がる（上げ幅つき）」と「上がり1・2・3位」
 #     --anatag  **穴の札**。人気薄で、近走で道中の位置を下げていない馬を目立たせる
@@ -527,6 +528,8 @@ OBI = False              # --obi
 OBI_NONAME = False       # --obi-noname（帯の名前を出さない。色と境目の線は残る）
 OBI_NAKA = True          # --obi-naka-off で「中の帯」の名前だけ出さない（2026-12-01）
 C4_SAKI = False          # --c4-saki で直線の図の先頭だけ入れ替える（2026-12-01・既定オフ）
+C4_BURE = False          # --c4-bure で直線の図の pos をばらつきで真ん中へ寄せる（既定オフ）
+C4_BURE_S, C4_BURE_B = 0.30, 0.50   # 寄せる強さ／頭打ち（--c4-bure-s / --c4-bure-b）
 NIGE = False             # --nige
 AGE = False              # --age
 ANATAG = False           # --anatag
@@ -873,7 +876,7 @@ def row_of(h, dist, od, ven=None):
                 #   代表値の出し方（pos_of）は1枚目とまったく同じにそろえる（上の CHOKU の★★）。
                 #   OLD_C4 を先に見ているので `--c4` / `--old` の経路は1バイトも変わらない。
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
-                     else (pos_of(c4) if c4 else pos_of(c1)) if CHOKU
+                     else (pos_c4b(c4) if c4 else pos_c4b(c1)) if CHOKU
                      else (pos_of1(c1) if c1 else pos_of(c4))),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
@@ -1127,6 +1130,35 @@ def obi(cells, left_front, label=True):
     return h
 
 
+def pos_c4b(xs):
+    """**直線の図だけ**の代表値。直近重みづけに、`--c4-bure` のときだけ
+    **過去走のばらつきで真ん中へ寄せる**補正を足す（2026-12-01・既定オフ）。
+
+        pos += C4_BURE_S * (0.5 - pos) * min(1, (最大-最小) / C4_BURE_B)
+
+    きっかけはルール98の④ブッコワース ── 過去の4角が 0.77/0.31/0.77/0.69/1.00 と
+    ばらばらで pos 0.652（12番目）としたが、実際の4角は 0.385（6番手）だった。
+    **ばらつく馬を後ろに置きすぎている**のではないか、という形。
+
+    浦和4日＋大井2日の68鞍（s=0.30 / B=0.5）
+      合計 … 4角1番手 19→**21**、上位2頭に3着内 56→**57**、ずれ 0.2429→0.2428、
+             帯の開き 30.1→**30.7pt**（**4つとも同じか良い**）
+      浦和 … 先頭 13→**15**、上位2頭 39/44 のまま、ずれ 0.2426→**0.2408**
+      大井 … 先頭 6/24 のまま、上位2頭 17→**18**、ずれ 0.2435→0.2467（**ここだけ悪い**）
+    入れ替わったのは**2鞍で2鞍ともこちらが正解**（浦和11R・8R）、旧が正解は0。
+    s=0.20〜0.30 / B=0.5〜1.0 は**平らで、1点を選んでいるわけではない**。
+
+    ★ **2鞍では既定を変える根拠にならない**（ルール78は4勝0敗だった）。
+      既定オフのまま。使うかどうかはユーザーが決める（ルール31★）。
+    ★ 1枚目（c1）に同じ補正を入れるのは**効かない**（ルール95）。c4 だけの話。
+    """
+    p = pos_of(xs)
+    if p is None or not C4_BURE or len(xs) < 2:
+        return p
+    bure = max(xs) - min(xs)
+    return p + C4_BURE_S * (0.5 - p) * min(1.0, bure / C4_BURE_B)
+
+
 def ring(cells, ana, each=False, color=None, box=False):
     """狙いを囲う。既定は**ひとつの〇**で一帯を囲う（ルール20）。
 
@@ -1295,12 +1327,18 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, OBI_NAKA, C4_SAKI, NIGE, AGE, ANATAG, ANA_NIN
+    global C4_BURE, C4_BURE_S, C4_BURE_B
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, POS_TRIM, NCOR_REAL
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
     CHOKU = '--chokusen' in a
     C4_SAKI = '--c4-saki' in a        # 直線の図の先頭だけ入れ替える（上の C4_SAKI の★★）
+    C4_BURE = '--c4-bure' in a        # 直線の図をばらつきで寄せる（pos_c4b の説明）
+    if '--c4-bure-s' in a:
+        C4_BURE_S = float(a[a.index('--c4-bure-s') + 1])
+    if '--c4-bure-b' in a:
+        C4_BURE_B = float(a[a.index('--c4-bure-b') + 1])
     # ★ 2026-11-17 に足した4つ（上の OBI の★★）。付けなければ出力は変わらない。
     OBI = '--obi' in a
     OBI_NONAME = '--obi-noname' in a   # 帯の名前を出さない
