@@ -480,7 +480,7 @@ def zenjitsu(a) -> None:
     for p in places:
         v = ne.get(p)
         if not isinstance(v, dict):
-            print(f"  {p}: 狙いなし(jra_nerai.py の選び方が無い場)")
+            print(f"  {p}: 狙いなし(marks に nerai が無い)")
             continue
         for R, x in sorted((v.get("races") or {}).items(), key=lambda kv: int(kv[0])):
             any_ = True

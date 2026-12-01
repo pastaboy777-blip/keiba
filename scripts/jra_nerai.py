@@ -14,14 +14,26 @@
   京都ダ   : 4角前1/3かつ上がり3位内を上がり順 → 赤2頭。逃げ馬は(赤でなければ)白の先頭
   東京芝   : 4角中団(相対0.35〜0.75)で上がり3位内 → 終い候補 の順 → 赤2頭。白は残り＋逃げ馬
   京都芝外回り: 4角前1/3(上がり順)。京都芝内回り: 4角中団より前(相対0.5以内、上がり順)
+  ほかの場(中山・阪神・中京など。今の開催の傾向ノートが無い場)は土台の選び方(2026-12-01〜):
+    芝 : 4角中団(相対0.35〜0.75)で上がり3位内 → 終い候補 の順 → 赤2頭。白は残り＋逃げ馬
+    ダ : 4角前1/3かつ上がり3位内を上がり順 → 赤2頭。白は残り＋逃げ馬
+    重賞の芝(JRA公式の鞍ページのグレード表記): ペースを1段速めに見て、4角中団〜後ろ(相対0.35以上)で
+         赤でない馬の上がり最上位を白の先頭に必ず入れる(CLAUDE.md 自己改善)
+    内回り/外回り(中山・阪神・新潟)は理由の欄に書くだけで、選び方は変えない
+    東京ダの決まり(4角1〜up番手)は東京だけ。上がりは東京・京都と同じく展開図の予想の上がり順位
   白は3頭まで。材料なしの馬(過去走なし・条件の材料なし)は、白に空きがあれば白に入れ、入らなければ「切らず枠外」と理由に書く。
   新馬戦(全頭材料なし)は見送り。
   京都芝の内回り/外回りは、JRA公式の各鞍のページの「芝・右 外」表記で決める(3秒間隔。結果は data/jra/course_YYYYMMDD.json に残す)。
   取れないときは距離から既定(1200・2000=内、1800・2200・2400=外)。1400・1600 は取れないと止める。
+  中山・阪神・新潟の芝も同じく公式の表記で決める。取れないときの既定
+    中山: 1200・1600・2200・2600=外、1800・2000・2500・3600=内(止める距離なし)
+    阪神: 1600・1800・2400・2600=外、1200・1400・2000・2200・3000=内、3200 は取れないと止める(外→内)
+    新潟: 1600・1800=外、1200・1400・2200・2400=内、2000 は取れないと止める(内外とも使う)
+  重賞かどうか(京都・東京以外の芝で、クラスがオープンか不明の鞍)も同じページから取り data/jra/grade_YYYYMMDD.json に残す。
 
 引数
   --date YYYY-MM-DD   (必須)
-  --place             場(カンマで複数。既定は morning_YYYYMMDD.json の場のうち東京・京都)
+  --place             場(カンマで複数。既定は morning_YYYYMMDD.json の場すべて。東京・京都以外は土台の選び方)
   --nige-shiro        11/28 より前の既定: 予想の逃げ馬・予想4角先頭を赤にしない(白止まり)。東京ダは4角2番手から。
                       marks には書かず表だけ出す(--write-nige-shiro で nerai[場]["nige_shiro"] に残す)
   --pace-data         展開図に渡すデータ(既定 data/jra/all_YYYYMMDD.jsonl)。
@@ -61,6 +73,14 @@ M = "⓪①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱"
 RULE_PLACES = ("東京", "京都")
 JYO = {"東京": "05", "京都": "08"}
 SOTO_DEFAULT = {1200: False, 2000: False, 1800: True, 2200: True, 2400: True}   # 京都芝: 1400・1600 は取得必須
+# 場 → (距離 → 外回りか の既定, 公式が取れないと止める距離)。京都は SOTO_DEFAULT と同じで、表にない距離は止める
+SOTO_TABLE = {
+    "京都": (SOTO_DEFAULT, None),
+    "中山": ({1200: True, 1600: True, 2200: True, 2600: True, 1800: False, 2000: False, 2500: False, 3600: False}, ()),
+    "阪神": ({1600: True, 1800: True, 2400: True, 2600: True, 1200: False, 1400: False, 2000: False, 2200: False, 3000: False}, (3200,)),
+    "新潟": ({1600: True, 1800: True, 1200: False, 1400: False, 2200: False, 2400: False}, (2000,)),
+}
+GRADE_RX = r'alt="(G(?:&#8544;|&#8545;|&#8546;|Ⅰ|Ⅱ|Ⅲ)|J・G[^"]*|L)"'
 
 
 # ---- 展開図から鞍ごとの材料を抜く(旧 dump.py) -----------------------------------------------------
@@ -123,8 +143,15 @@ def _course_text(html: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
-def fetch_courses(ymd: str, want: set[str]) -> dict[str, str]:
-    """race_id → 「芝・右 外」などのコース表記。出馬表(accessD)を先に、無ければ結果(accessS)をたどる。"""
+def _grade(html: str) -> str:
+    import html as _h
+    m = re.search(GRADE_RX, html)
+    return _h.unescape(m.group(1)).replace("Ⅰ", "1").replace("Ⅱ", "2").replace("Ⅲ", "3") if m else ""
+
+
+def fetch_courses(ymd: str, want: set[str], grades: dict | None = None) -> dict[str, str]:
+    """race_id → 「芝・右 外」などのコース表記。出馬表(accessD)を先に、無ければ結果(accessS)をたどる。
+    grades を渡すと、同じページのグレード表記(G1/G2/G3/L、無ければ "")も race_id → で入れる。"""
     f, got = Fetch(), {}
     rx = r"pw01%s\d{2}(\d{2})(\d{4})(\d{2})(\d{2})(\d{2})(\d{8})/"
 
@@ -137,9 +164,12 @@ def fetch_courses(ymd: str, want: set[str]) -> dict[str, str]:
             for c in sorted(set(re.findall(r"(pw01dde\d+/[0-9A-F]{2})", f.post(U, d)))):
                 r = rid(c, "dde")
                 if r in want and r not in got:
-                    t = _course_text(f.post(U, c))
+                    h = f.post(U, c)
+                    t = _course_text(h)
                     if t:
                         got[r] = t
+                        if grades is not None:
+                            grades[r] = _grade(h)
     except Exception as e:  # noqa: BLE001
         print("  出馬表から取れず:", e, file=sys.stderr)
     if want - set(got):   # 結果のページ(過去の日)
@@ -154,9 +184,12 @@ def fetch_courses(ymd: str, want: set[str]) -> dict[str, str]:
                 for c in links(f.post(U, d), "pw01sde"):
                     r = rid(c, "sde")
                     if r in want and r not in got:
-                        t = _course_text(f.post(U, c))
+                        h = f.post(U, c)
+                        t = _course_text(h)
                         if t:
                             got[r] = t
+                            if grades is not None:
+                                grades[r] = _grade(h)
         except Exception as e:  # noqa: BLE001
             print("  結果のページから取れず:", e, file=sys.stderr)
     return got
@@ -188,8 +221,52 @@ def kyoto_soto(ymd: str, races: list[dict]) -> dict[int, bool]:
     return out
 
 
+def course_grade(place: str, ymd: str, races: list[dict]) -> tuple[dict[int, str], dict[int, str]]:
+    """京都・東京以外の場の芝の鞍 → (R → 「外回り」「内回り」など, R → グレード)。
+    キャッシュ data/jra/course_YYYYMMDD.json(コース表記)・data/jra/grade_YYYYMMDD.json(グレード)。"""
+    cp, gp = JRA / f"course_{ymd}.json", JRA / f"grade_{ymd}.json"
+    cache = json.loads(cp.read_text(encoding="utf-8")) if cp.exists() else {}
+    gcache = json.loads(gp.read_text(encoding="utf-8")) if gp.exists() else {}
+    table, stop = SOTO_TABLE.get(place, (None, ()))
+    need = {r["race_id"]: r for r in races}
+    want_c = {k for k in need if table is not None and k not in cache}
+    want_g = {k for k, r in need.items() if r.get("race_class") in (None, "", "オープン") and k not in gcache}
+    if want_c | want_g:
+        gr: dict = {}
+        got = fetch_courses(ymd, want_c | want_g, gr)
+        if got:
+            cache.update(got)
+            cp.write_text(json.dumps(cache, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+        for k in want_g:
+            if k in got:
+                gcache[k] = gr.get(k, "")
+        if gr or want_g:
+            gp.write_text(json.dumps(gcache, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+    lab, grade = {}, {}
+    for k, r in need.items():
+        rno, d = int(k[-2:]), r["distance"]
+        if k in gcache and gcache[k]:
+            grade[rno] = gcache[k]
+        elif k in want_g and k not in gcache:
+            print(f"  {place}{rno}R 芝{d} グレードが公式から取れず(重賞の扱いはしない)")
+        if table is None:
+            continue
+        if k in cache:
+            lab[rno] = ("外回り" if "外" in cache[k] else "内回り")
+            print(f"  {place}{rno}R 芝{d} 公式「{cache[k]}」→ {lab[rno]}")
+        elif d in table and d not in stop:
+            lab[rno] = "外回り" if table[d] else "内回り"
+            print(f"  {place}{rno}R 芝{d} 公式が取れず、距離から既定で {lab[rno]}")
+        elif d in stop:
+            sys.exit(f"{place}{rno}R 芝{d}m の内回り/外回りが JRA 公式から取れません({'・'.join(map(str, stop))} は既定を置かない)。"
+                     f" data/jra/course_{ymd}.json に \"{k}\": \"芝・右 外\" のように書けば続けられます")
+        else:
+            print(f"  {place}{rno}R 芝{d} 公式が取れず、既定の表にない距離(内外は書かない)")
+    return lab, grade
+
+
 # ---- 選び方(旧 pick.py) ----------------------------------------------------------------------
-def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int]) -> dict:
+def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grade: str = "", lab: str = "") -> dict:
     rno, sf, n, nk = int(r["rno"]), r["surface"], r["n"], r["n_known"]
     hs = [h for h in r["horses"] if h["ub"] not in drop]
     kn = [h for h in hs if h["o4"]]
@@ -216,6 +293,16 @@ def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int]) -> d
         cand = c1 + c2
         front_ng = {nige}
         rule = "4角中団(0.35〜0.75)で上がり3位内／終い候補"
+    elif place not in RULE_PLACES and sf == "ダ":   # 土台(傾向ノートの無い場)
+        cand = sorted([h for h in kn if h["o4"] <= n / 3 and ag(h) <= 3], key=lambda h: (ag(h), h["o4"]))
+        front_ng = {nige}
+        rule = "土台 ダ: 4角前1/3かつ上がり3位内"
+    elif place not in RULE_PLACES:   # 土台 芝
+        c1 = sorted([h for h in kn if 0.35 <= rel(h) <= 0.75 and ag(h) <= 3], key=ag)
+        c2 = sorted([h for h in kn if "終い候補" in h["kouho"] and h not in c1], key=ag)
+        cand = c1 + c2
+        front_ng = {nige}
+        rule = "土台 芝: 4角中団(0.35〜0.75)で上がり3位内／終い候補" + (f"({lab})" if lab else "")
     elif soto:
         cand = sorted([h for h in kn if h["o4"] <= n / 3], key=lambda h: (ag(h), h["o4"]))
         rule = "外回り: 4角前1/3(上がり順)"
@@ -232,9 +319,15 @@ def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int]) -> d
     if front_ng:
         white += [u for u in sorted(front_ng, key=lambda u: u != nige) if u not in red and u not in white]
     white = white[:3]
+    why = rule
+    if place not in RULE_PLACES and sf == "芝" and grade and grade[0] == "G":   # 重賞の芝: 中団〜後ろの上がり上位を白に必ず
+        ush = sorted([h for h in kn if rel(h) >= 0.35 and h["ub"] not in red], key=lambda h: (ag(h), -h["o4"]))
+        if ush:
+            u = ush[0]["ub"]
+            white = ([u] + [x for x in white if x != u])[:3]
+            why += f"／{grade}の芝: ペースを1段速めに見て中団〜後ろの上がり上位{M[u]}を白に"
     if nashi and len(nashi) <= 3 - len(white):
         white += nashi
-    why = rule
     if nashi and not set(nashi) <= set(white):
         why += f"／材料なし{''.join(M[u] for u in nashi)}は切らず枠外"
     return dict(r=rno, k=f"{sf}{r['dist']}", red=red, white=white, why=why, nige=nige, sento=sento)
@@ -309,8 +402,7 @@ def main() -> None:
     places = [p for p in (a.place.split(",") if a.place else morning) if p]
     for p in places:
         if p not in RULE_PLACES:
-            print(f"{p}: 選び方が決まっていない場なので飛ばす(東京・京都のみ)")
-    places = [p for p in places if p in RULE_PLACES]
+            print(f"{p}: 今の開催の傾向ノートが無い場なので土台の選び方(芝=4角中団で上がり3位内／終い候補、ダ=4角前1/3で上がり3位内)")
     marks_p = Path(a.marks) if a.marks else ROOT / "scripts" / "daily" / f"marks_{ymd}.json"
     marks = json.loads(marks_p.read_text(encoding="utf-8")) if marks_p.exists() else {}
     data = prep_data(Path(a.pace_data or JRA / f"all_{ymd}.jsonl"), a.date, a.keep_today)
@@ -322,16 +414,19 @@ def main() -> None:
                 make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split())
                 continue
             rows = dump_place(a.date, p, data, zu_args)
-            soto = {}
+            soto, lab, grade = {}, {}, {}
             if p == "京都" and any(r["surface"] == "芝" for r in rows):
                 sb = [json.loads(line) for line in (JRA / f"shutuba_{ymd}.jsonl").open(encoding="utf-8") if line.strip()]
                 soto = kyoto_soto(ymd, [x for x in sb if x["place"] == p and x["surface"] == "芝"])
+            elif p not in RULE_PLACES and any(r["surface"] == "芝" for r in rows):
+                sb = [json.loads(line) for line in (JRA / f"shutuba_{ymd}.jsonl").open(encoding="utf-8") if line.strip()]
+                lab, grade = course_grade(p, ymd, [x for x in sb if x["place"] == p and x["surface"] == "芝"])
             nerai = marks.setdefault("nerai", {}).setdefault(p, {})
             races = nerai.setdefault("races", {})
             shiro = {}
             for r in sorted(rows, key=lambda r: int(r["rno"])):
                 rno = int(r["rno"])
-                x = pick(p, r, soto.get(rno), a.nige_shiro, drop.get((p, rno), set()))
+                x = pick(p, r, soto.get(rno), a.nige_shiro, drop.get((p, rno), set()), grade.get(rno, ""), lab.get(rno, ""))
                 key, cur = str(rno), races.get(str(rno), {})
                 note = ""
                 if (p, rno) in force:
