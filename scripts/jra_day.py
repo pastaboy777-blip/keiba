@@ -4,6 +4,7 @@
     python3 scripts/jra_day.py tojitsu  --date 2026-12-05             # 当日: 馬場の取り直し→結果の取り込み→結果の赤丸図・照合表→赤白の集計
     python3 scripts/jra_day.py kensho   --date 2026-12-05             # 翌日: 12Rまで取り込み→照合表→検証ノートの下書き
     python3 scripts/jra_day.py zenjitsu --date 2026-12-05 --dry-run   # 何を呼ぶかだけ表示(ネットに出ない)
+    python3 scripts/jra_day.py zenjitsu --date 2026-12-05 --zenso-mae # 展開図を --zenso-mae(前走前の寄せ。試し)で作る
 
 zenjitsu(前日の準備)
   1. jra_shutuba.py --date D            出馬表(取る前の shutuba_YYYYMMDD.jsonl は退避し、止まるときは戻す)
@@ -33,6 +34,8 @@ kensho(翌日)
 
 共通
   --dry-run  何を呼ぶかだけ表示(ネットに出ない・ファイルを書かない)
+  --zenso-mae  jra_morning.py / jra_today.py に --zenso-mae を渡す(前走の1角が予想1角より0.2以上前の馬を前に寄せる。
+             既定はオフ。オン/オフの比べは scripts/jra_maede_hikaku.py)
   JRA公式は3秒以上、競馬ブックは5秒以上あける(呼ぶスクリプトの中でもあけている)。
   403/429/503 が出たら止める(kb だけは kb なしで続ける)。kb.conf の中身は表示しない。
   人気・オッズは予想に使わない。照合の集計はその日だけ(過去の開催と比べない)。
@@ -460,7 +463,8 @@ def zenjitsu(a) -> None:
             print(f"  {p}: 芝{v['turf']}・ダ{v['dirt']}  根拠: {v['why']}")
         bt = ",".join(f"{p}={v['turf']}" for p, v in bb.items())
         bd = ",".join(f"{p}={v['dirt']}" for p, v in bb.items())
-    run([PY, str(S / "jra_morning.py"), "--date", D, "--baba", bt, "--baba-dirt", bd, "--nankan", "--yon", "all"], a.dry_run)
+    run([PY, str(S / "jra_morning.py"), "--date", D, "--baba", bt, "--baba-dirt", bd, "--nankan", "--yon", "all"]
+        + (["--zenso-mae"] if a.zenso_mae else []), a.dry_run)
     run([PY, str(S / "jra_nerai.py"), "--date", D], a.dry_run, jra=True)
     run([PY, str(S / "jra_nerai.py"), "--date", D, "--png-only"], a.dry_run)
     if a.dry_run:
@@ -521,7 +525,8 @@ def tojitsu(a) -> None:
             extra += ["--baba", ",".join(f"{p}={v}" for p, v in ct.items())]
         if cd:
             extra += ["--baba-dirt", ",".join(f"{p}={v}" for p, v in cd.items())]
-    rc, out = run([PY, str(S / "jra_today.py"), "--date", D, "--png"] + extra, a.dry_run, jra=True)
+    rc, out = run([PY, str(S / "jra_today.py"), "--date", D, "--png"] + extra
+                  + (["--zenso-mae"] if a.zenso_mae else []), a.dry_run, jra=True)
     if "結果の取り込みに失敗" in out:
         print("  (結果の取り込みに失敗した。上のメッセージを見ること。取り込み済みの分で続ける)")
     _, out = run([PY, str(S / "jra_kekka_zu.py"), "--yoso", "--date", D, "--place", ",".join(places), "--hyo"], a.dry_run)
@@ -541,7 +546,7 @@ def tojitsu(a) -> None:
 def kensho(a) -> None:
     D, ymd = a.date, ymd_of(a.date)
     print(f"== 翌日の検証 {D} ==")
-    run([PY, str(S / "jra_today.py"), "--date", D], a.dry_run, jra=True)
+    run([PY, str(S / "jra_today.py"), "--date", D] + (["--zenso-mae"] if a.zenso_mae else []), a.dry_run, jra=True)
     sb = read_jsonl(JRA / f"shutuba_{ymd}.jsonl")
     mo = morning_places(D)
     places = list(mo) or sorted({d["place"] for d in sb}) or ["<朝の場>"]
@@ -589,6 +594,7 @@ def main() -> None:
     ap.add_argument("--baba", default="", help='zenjitsu: 芝の馬場を手で決める "中山=稍,阪神=良"(書いた場は公式の発表より優先)')
     ap.add_argument("--baba-dirt", default="", help="zenjitsu: ダートの馬場を手で決める")
     ap.add_argument("--no-kb", action="store_true", help="zenjitsu: 競馬ブックを取らない")
+    ap.add_argument("--zenso-mae", action="store_true", help="展開図を --zenso-mae で作る(前走前の寄せ。既定はオフ)")
     ap.add_argument("--out", help="kensho: 下書きの行き先(既定 notes/live/YYYYMMDD_jra_kensho.md、既にあれば _shita.md)")
     a = ap.parse_args()
     try:

@@ -9,6 +9,7 @@
     python3 scripts/jra_today.py --date 2026-11-23 --no-fetch --nashi-ushiro   # 過去走のない馬を前のとおり最後方に(朝の config の nashi_ushiro も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-23 --no-fetch --jouken-ushiro  # 条件の材料なしの馬を特別扱いしない(config の jouken_ushiro も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-28 --no-fetch --furui-nashi    # 古い材料(近5走より前・2年以内の同条件の走)を使わない(config の furui_nashi も持ち越す)
+    python3 scripts/jra_today.py --date 2026-12-05 --no-fetch --zenso-mae      # 前走の1角が予想よりはっきり前の馬を前に寄せる(試し。config の zenso_mae も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-30 --no-fetch --yon-note       # 4コーナーの盤面の下の「前後＝…内外＝…」の注記を前のとおり出す(config の yon_note も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --base-noclass   # 時計の基準をクラスで分けない(config の base_noclass も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --base-class1    # 同じクラスの基準が1鞍でもそのまま使う(config の base_class1 も持ち越す)
@@ -117,6 +118,7 @@ def main():
     ap.add_argument("--nashi-ushiro", action="store_true", help="過去走のない馬を前のとおり最後方に置く(jra_tenkai_zu.py --nashi-ushiro)。朝の config の \"nashi_ushiro\" は mark_args で持ち越す")
     ap.add_argument("--jouken-ushiro", action="store_true", help="条件の材料なしの馬を特別扱いしない(jra_tenkai_zu.py --jouken-ushiro)。朝の config の \"jouken_ushiro\" は mark_args で持ち越す")
     ap.add_argument("--furui-nashi", action="store_true", help="古い材料を使わない(jra_tenkai_zu.py --furui-nashi)。朝の config の \"furui_nashi\" は mark_args で持ち越す")
+    ap.add_argument("--zenso-mae", action="store_true", help="前走の1角が予想よりはっきり前の馬を前に寄せる(jra_tenkai_zu.py --zenso-mae。既定はオフ)。朝の config の \"zenso_mae\" は mark_args で持ち越す")
     ap.add_argument("--kako-old", action="store_true", help="「過去の回」を前のとおりレース名の部分一致だけで拾う(jra_tenkai_zu.py --kako-old)。朝の config の \"kako_old\" は mark_args で持ち越す")
     ap.add_argument("--yon-note", action="store_true", help="4コーナーの盤面の下の「前後＝…内外＝…」の注記を出す(jra_tenkai_zu.py --yon-note)。朝の config の \"yon_note\" は mark_args で持ち越す")
     ap.add_argument("--base-noclass", action="store_true", help="時計の基準をクラスで分けない(jra_tenkai_zu.py --base-noclass)。朝の config の \"base_noclass\" は mark_args で持ち越す")
@@ -217,6 +219,8 @@ def main():
             cmd.append("--jouken-ushiro")
         if a.furui_nashi and "--furui-nashi" not in cmd:
             cmd.append("--furui-nashi")
+        if a.zenso_mae and "--zenso-mae" not in cmd:
+            cmd.append("--zenso-mae")
         if a.kako_old and "--kako-old" not in cmd:
             cmd.append("--kako-old")
         if a.yon_note and "--yon-note" not in cmd:

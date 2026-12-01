@@ -13,7 +13,7 @@
                     {"福島": {"circle": "7:11", "circle2": "7:15,10", "hide_pace": "7", "circle_each": false,
                           "no_arekata": false, "yon": "12", "uchi_ue": false, "nankan": false, "obi": false,
                           "nashi_ushiro": false, "jouken_ushiro": false,
-                          "furui_nashi": false, "kako_old": false, "yon_note": false, "base_noclass": false, "base_class1": false},
+                          "furui_nashi": false, "zenso_mae": false, "kako_old": false, "yon_note": false, "base_noclass": false, "base_class1": false},
                      "split": [{"place": "京都", "race": 11, "yaya": "10,5,6", "omo": "10,5,9",
                                 "yaya_note": "…", "omo_note": "…"}]}
   --place           この場だけ作る(カンマで複数)
@@ -34,6 +34,8 @@
   --furui-nashi     古い材料(条件の材料なしの馬の、近5走より前・2年以内の同じ芝ダ・距離±400mの走)を使わない
                     (jra_tenkai_zu.py --furui-nashi。既定はその走の実際の1角・4角の位置に「古い材料」で置く)。
                     場ごとは config の "furui_nashi": true
+  --zenso-mae       前走の1角が予想1角より相対0.2以上前の馬を、前走1角との中間まで前に寄せる(4角も同じ量。「前走前」の札。
+                    jra_tenkai_zu.py --zenso-mae。既定はオフ＝試し)。場ごとは config の "zenso_mae": true
   --kako-old        「過去の傾向」の「過去の回」を前のとおりレース名の部分一致だけで拾う(jra_tenkai_zu.py --kako-old。
                     既定は同じ場・芝ダ・距離・同じレース名の回だけ。冠名の付け外しはクラスが同じなら拾い、G1 は名前の完全一致)。場ごとは config の "kako_old": true
   --yon-note        4コーナーの盤面の下に「前後＝位置モデルの4角の予想。内外＝…」の注記を出す(jra_tenkai_zu.py --yon-note。
@@ -229,6 +231,7 @@ def main():
     ap.add_argument("--nashi-ushiro", action="store_true", help="過去走のない馬を前のとおり最後方に置く(jra_tenkai_zu.py --nashi-ushiro)")
     ap.add_argument("--jouken-ushiro", action="store_true", help="条件の材料なしの馬を特別扱いしない(jra_tenkai_zu.py --jouken-ushiro)")
     ap.add_argument("--furui-nashi", action="store_true", help="古い材料を使わない(jra_tenkai_zu.py --furui-nashi)")
+    ap.add_argument("--zenso-mae", action="store_true", help="前走の1角が予想よりはっきり前の馬を前に寄せる(jra_tenkai_zu.py --zenso-mae。既定はオフ)")
     ap.add_argument("--kako-old", action="store_true", help="「過去の回」を前のとおり名前の部分一致だけで拾う(jra_tenkai_zu.py --kako-old)")
     ap.add_argument("--yon-note", action="store_true", help="4コーナーの盤面の下の「前後＝…内外＝…」の注記を出す(jra_tenkai_zu.py --yon-note)")
     ap.add_argument("--base-noclass", action="store_true", help="時計の基準をクラスで分けない(jra_tenkai_zu.py --base-noclass。前のとおり)")
@@ -298,6 +301,8 @@ def main():
             extra.append("--jouken-ushiro")
         if c.get("furui_nashi") or a.furui_nashi:   # 古い材料を使わない(mark_args に入るので昼にも持ち越す)
             extra.append("--furui-nashi")
+        if c.get("zenso_mae") or a.zenso_mae:   # 前走前の寄せ(mark_args に入るので昼にも持ち越す)
+            extra.append("--zenso-mae")
         if c.get("kako_old") or a.kako_old:   # 過去の回を前の拾い方で(mark_args に入るので昼にも持ち越す)
             extra.append("--kako-old")
         if c.get("yon_note") or a.yon_note:   # 4角の盤面の下の注記を出す(mark_args に入るので昼にも持ち越す)
@@ -351,6 +356,7 @@ def main():
                         + (["--nashi-ushiro"] if (cfg.get(p, {}).get("nashi_ushiro") or a.nashi_ushiro) else [])
                         + (["--jouken-ushiro"] if (cfg.get(p, {}).get("jouken_ushiro") or a.jouken_ushiro) else [])
                         + (["--furui-nashi"] if (cfg.get(p, {}).get("furui_nashi") or a.furui_nashi) else [])
+                        + (["--zenso-mae"] if (cfg.get(p, {}).get("zenso_mae") or a.zenso_mae) else [])
                         + (["--kako-old"] if (cfg.get(p, {}).get("kako_old") or a.kako_old) else [])
                         + (["--yon-note"] if (cfg.get(p, {}).get("yon_note") or a.yon_note) else [])
                         + (["--base-noclass"] if (cfg.get(p, {}).get("base_noclass") or a.base_noclass) else [])

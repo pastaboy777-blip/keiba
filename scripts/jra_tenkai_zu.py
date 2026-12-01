@@ -259,8 +259,36 @@ def build(past: dict, waku: dict, *, place: str, dist: int, surface: str, baba: 
     if not JOUKEN_USHIRO and mark_jouken_nashi(rows, past, dist=dist, surface=surface):
         rk = {r["ub"]: i + 1 for i, r in enumerate(sorted([r for r in rows if r["ag"] is not None],
                                                          key=lambda r: (r["ag"], -r["nag"], r["ub"])))}
+    if ZENSO_MAE:
+        mark_zenso_mae(rows, past)
     mark_kouho(rows, place=place, dist=dist, surface=surface)
     return fc, rows, rk
+
+
+ZENSO_MAE = False   # --zenso-mae: 前走の1角が予想1角よりはっきり前の馬を前に寄せる(試し。既定はオフ)
+
+
+def mark_zenso_mae(rows, past, *, th=0.2, k=0.5):
+    """前走前(notes/live/jra_maede_kenkyu.md の直し方の案、11/28〜11/30 の3日分。まだ既定にしない):
+    前走の1角の相対位置 (通過順−1)÷(頭数−1)(0=先頭)が、予想1角の相対位置(1−pos1)より th 以上前の馬は、
+    予想1角を前走1角との差の k(=半分) だけ前に寄せ、4角(pos)も同じ量だけ前へ動かす(0〜1に収める)。pos3 は付け直す。
+    位置モデルの値がある馬(pos1 あり。条件の材料なし・過去走なしは対象外)だけ。前走に通過順が無ければ寄せない。
+    寄せた値を見出し・荒れ方・候補の判定にもそのまま使う。元の値は r["zmae"] に残す(盤面に「前走前」の札)。"""
+    for r in rows:
+        if r.get("pos1") is None or r.get("pos") is None:
+            continue
+        runs = past[r["ub"]]["runs"]
+        if not runs or not runs[0].get("corner") or runs[0]["n"] <= 1:
+            continue
+        l1 = (runs[0]["corner"][0] - 1) / (runs[0]["n"] - 1)
+        d = (1 - r["pos1"]) - l1
+        if d < th:
+            continue
+        s = d * k
+        r["zmae"] = {"pos1": r["pos1"], "pos": r["pos"], "l1": l1, "s": s}
+        r["pos1"] = min(1.0, max(0.0, r["pos1"] + s))
+        r["pos"] = min(1.0, max(0.0, r["pos"] + s))
+        r["pos3"] = (r["pos1"] + r["pos"]) / 2
 
 
 YON_NOTE = False   # --yon-note: 4コーナーの盤面の下の「前後＝位置モデルの…」の注記を出す(前の見せ方に戻す)
@@ -1583,7 +1611,8 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     def wid(r):   # 名前と札の幅の目安(札1つ +58px)。右隣の馬の名前に札がかからないように
         if yon:   # 2枚目は札を付けない(番号と馬名だけ。過去走なしの札だけ残す)
             return G + 8 * max(0, len(r.get("name") or "") - 7) + ((80 if r.get("jnashi") else 58) if r.get(k) is None else 0)
-        nt = (1 if kikou_tag(r["ub"]) else 0) + (1 if r.get(k) is None else 0) + (1 if lb0 else 0) + (0.4 if r.get("jnashi") else 0)
+        nt = (1 if kikou_tag(r["ub"]) else 0) + (1 if r.get(k) is None else 0) + (1 if lb0 else 0) + (0.4 if r.get("jnashi") else 0) \
+            + (0.7 if r.get("zmae") else 0)
         nk = len(kb_list(r["ub"], r.get("name")))   # 厩舎の話の札(短いので 1つ +40px)
         nkh = 0 if KOUHO_OFF else len(r.get("kouho") or [])   # 候補の札(1つ +50px)
         return G + 8 * max(0, len(r.get("name") or "") - 7) + 58 * nt + 40 * nk + 50 * nkh + (66 if r["ub"] in ANA else 0)
@@ -1665,6 +1694,8 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
             elif td["front"] <= td["front0"] - 0.15 and r["pos"] <= 1 / 2:
                 tag += '<span class="klane">差◎</span>'
         tag += kb_tag_html(r["ub"], r["name"])
+        if r.get("zmae"):   # --zenso-mae で前に寄せた馬(小さな札)
+            tag += '<span class="knd" style="background:#5d6270;font-size:7.5px">前走前</span>'
         if not KOUHO_OFF:
             tag += "".join('<span class="kko">%s</span>' % t for t in r.get("kouho") or [])
         if r["ub"] in ANA:
@@ -2417,6 +2448,9 @@ def main() -> None:
     ap.add_argument("--furui-nashi", action="store_true",
                     help="古い材料を使わない(条件の材料なしの馬を、2年以内の近5走より前の同条件の走があっても中団に置く。"
                          "既定はその走の実際の1角・4角の位置に「古い材料」の札で置く)")
+    ap.add_argument("--zenso-mae", action="store_true",
+                    help="前走の1角の相対位置が予想1角より0.2以上前の馬は、予想1角を前走1角との中間まで前に寄せ、4角も同じ量だけ前へ"
+                         "(「前走前」の札。見出し・荒れ方・候補の判定にも寄せた値を使う。notes/live/jra_maede_kenkyu.md。既定はオフ)")
     ap.add_argument("--yon-note", action="store_true",
                     help="4コーナーの盤面の下に「前後＝位置モデルの4角の予想。内外＝…」の注記を出す(前の見せ方。既定は出さない)")
     ap.add_argument("--no-jiten", action="store_true",
@@ -2465,7 +2499,8 @@ def main() -> None:
     BASE_BABA_DIRT = _UNSET if a.base_baba_dirt is None else (set(a.base_baba_dirt.split(",")) if a.base_baba_dirt else None)
     HIDE_PACE.update(int(x) for x in a.hide_pace.split(",") if x.strip().isdigit())
     global YON_ALL, UCHI_UE, JITEN_OFF, NANKAN, OBI, NASHI_USHIRO, JOUKEN_USHIRO, FURUI_NASHI
-    global AITE_LABEL, YON_NOTE
+    global AITE_LABEL, YON_NOTE, ZENSO_MAE
+    ZENSO_MAE = a.zenso_mae
     AITE_LABEL = a.aite_label
     global CIRCLE2_ONE, CIRCLE_FLAT, LEGEND_RED, LEGEND_WHITE
     CIRCLE2_ONE, CIRCLE_FLAT, LEGEND_RED, LEGEND_WHITE = a.circle2_one, a.circle_flat, a.legend_red, a.legend_white
