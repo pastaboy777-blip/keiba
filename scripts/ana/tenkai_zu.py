@@ -520,6 +520,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 #   それまで使い捨てのスクリプトで後から足していた3つを、本体の口にした。
 #   **どれも付けなければ出力はこれまでと1バイトも変わらない。**
 #     --obi     図を前から3等分して「前の帯／中の帯／後ろの帯」を敷く
+#     （★ 2026-12-03・ルール96。札の箱・帯の名前を馬の絵より上に描くのが既定。`--tag-old` で元の形）
 #     --nige    見出しの下に「逃げ馬」の行（最初の角の図で先頭に置いた馬）
 #     --age     見出しの下に「道中で順位が上がる（上げ幅つき）」と「上がり1・2・3位」
 #     --anatag  **穴の札**。人気薄で、近走で道中の位置を下げていない馬を目立たせる
@@ -670,6 +671,22 @@ def ncor(ven, dist, tsuka=None):
 JK = _load('jk_soto.json')
 SOTO = _load('soto.json')
 CSS = open(os.path.join(HERE, 'tenkai_zu.css')).read()
+TAG_OLD = False          # --tag-old
+# ★ 2026-12-03（ルール96）。札と帯の名前が馬の絵に隠れないようにする指定。
+#   `--tag-old` のときは足さない（＝直す前の HTML とバイト単位で同じ）。
+#   .horse.tn … transform をやめて同じだけ margin で寄せる（幅130pxの半分＝65px）。
+#     transform があると馬ごとに重なりの層が閉じて、札を他の馬の絵より上に出せない。
+#     表示位置は同じで、style の left/top も同じ。
+#   .tgs      … 札の箱。他の馬の絵より上に描く。.w2 は札3つ以上で2列に折り返す。
+#   .obiT     … 帯の名前を馬の絵より上に描き、少し小さくして上の端に寄せる（絵の頭は top 16px から）。
+TAG_CSS = """
+.horse.tn{transform:none;margin-left:-65px}
+.tgs{position:relative;z-index:4}
+.tgs.w2{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;
+ gap:2px 3px;width:176px;margin:1px 0 0 -23px}
+.tgs.w2>span{margin:0!important}
+.obiT{z-index:5;top:-1px;font-size:13px;padding:2px 8px}
+"""
 
 
 def jk_rate(name):
@@ -1393,6 +1410,7 @@ def main():
     global OLD_C4, OLD_NOMB, POS_MEDIAN, FUTATSU, SWAPDU, NOPAST_CENTER
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
+    global TAG_OLD
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
@@ -1401,6 +1419,7 @@ def main():
     CHOKU = '--chokusen' in a
     # ★ 2026-11-17 に足した4つ（上の OBI の★★）。付けなければ出力は変わらない。
     OBI = '--obi' in a
+    TAG_OLD = '--tag-old' in a   # ルール96 の札の箱・帯の名前の重なり直しを止める
     OBI_NONAME = '--obi-noname' in a   # 帯の名前を出さない
     NIGE = '--nige' in a
     AGE = '--age' in a
@@ -1746,10 +1765,25 @@ def main():
             #   （右向き＝鏡でも --migi でもない鞍）。HORSE / HORSE_L の中身は触っていない。
             uma = fig or (HORSE if ((R not in flip) and (R not in migi))
                           else HORSE_L).format(c=col)
-            hh.append('<div class="horse" style="left:%dpx;top:%dpx"><div class="fig">%s</div>'
+            # ★ 2026-12-03（ルール96）。札が3つ以上ある馬は縦に積むと下の段の馬の絵に隠れていた
+            #   （12/3 大井 5R⑨⑦・9R⑦⑪・11R⑦⑧・12R⑭⑦・2R⑧）。札を1つの箱（.tgs）にまとめ、
+            #   3つ以上なら2列に折り返す（.w2）。箱は CSS（TAG_CSS）で他の馬の絵より上に描く。
+            #   **馬の left/top は1pxも動かない。** `--tag-old` で元の形（バイト単位で同じ）。
+            tgcls = ''
+            if not TAG_OLD:
+                tgcls = ' tn'
+                if t or so:
+                    nt = (t + so).count('<span')
+                    # 2列の箱（幅176px）は馬の中心から左右88px。左端の馬だと枠の外へはみ出すので、
+                    # 箱だけ右へ寄せる（馬は動かさない）。右端は枠に余裕がある（WID 900 ＜ 枠の幅）。
+                    sh = max(0, 92 - int(x)) if nt >= 3 else 0
+                    t, so = ('<div class="tgs%s"%s>%s' % (' w2' if nt >= 3 else '',
+                             ' style="margin-left:%dpx"' % (sh - 23) if sh else '', t),
+                             so + '</div>')
+            hh.append('<div class="horse%s" style="left:%dpx;top:%dpx"><div class="fig">%s</div>'
                       '<div class="lab"><span class="n" style="background:%s;color:%s">%d</span>'
                       '<span class="nm">%s</span></div>%s%s</div>'
-                      % (int(x), 14 + ln * LANE, (cv + uma) if R in flip else (uma + cv),
+                      % (tgcls, int(x), 14 + ln * LANE, (cv + uma) if R in flip else (uma + cv),
                          wc[0], wc[1], r['ub'], html.escape(r['name']), t, so))
         # ★ --no-pct の1行（2026-11-15、ユーザーの見本の画像どおり）。
         #   「<角の名前>　→ 右が前（スタンドから見た向き）」を**馬の枠のすぐ上**に小さく置く。
@@ -1970,7 +2004,7 @@ def main():
             pre = ('<span class="non">%sR</span>' % R_) if many else ''
             hsub += ('<div class="hdl">%s<span class="tag %s">%s</span>%s</div>'
                      % (pre, cls, tag, inner))
-    page = (page.replace('@@SUB@@', sub + hsub).replace('@@CSS@@', CSS).replace('@@DATE@@', date).replace('@@VEN@@', ven)
+    page = (page.replace('@@SUB@@', sub + hsub).replace('@@CSS@@', CSS + ('' if TAG_OLD else TAG_CSS)).replace('@@DATE@@', date).replace('@@VEN@@', ven)
             .replace('@@BABA@@', ('／馬場 ' + baba) if baba else '')
             .replace('@@BODY@@', '\n'.join(body)))
     open(out, 'w').write(page)
