@@ -47,6 +47,9 @@
   （±0.3秒）で自動に出す。`--baba` が無ければ M のまま（ルール27）。手の `--pace` が勝つ。
   ペースの行の右に「先頭圏 n頭」（スタートの図の位置 ≤0.15 の頭数。`--plain` では出さない）。
   `--pace-m` で自動をやめ、`--no-sentoken` で頭数を消す。2つ付けると直す前とバイト単位で同じ。
+★ 2026-12-03（CLAUDE.md ルール97）帯の決め方を z = (推定−水準) − 0.18×min(先頭圏,4)、
+  H: z<−0.30 ／ S: z>+0.20 に変えた。**`--baba` が無くても全馬場の水準で出す**（帯に「馬場未発表・全馬場の水準」）。
+  推定が無い鞍は M。`--pace-old` でルール93の形に戻る（バイト単位で同じ）。
 
 ★ 2026-11-15、ユーザーの指示（見本のJRAの展開図と見比べて「いろいろ検証して」
   「足りないところ学んで」）で3つ入れた。中身はそれぞれ shima / pnum / baba_tag の★★。
@@ -557,6 +560,18 @@ SENTE4 = False
 #   `--pace-m` で元の「`--pace` が無ければ M」に戻る。
 PACE_AUTO = False
 PACE_TH = 0.3
+# ★★ 2026-12-03（ルール97）、帯の決め方を変えた。ユーザーの言葉 ──「全部ミドルは嘘でしょ」。
+#   z = (推定前3F − 水準前3F) − PACE_K × min(先頭圏の頭数, PACE_CAP)
+#   z < PACE_H で H、z > PACE_S で S、それ以外 M。**馬場が無くても全馬場の水準で出す**（帯の行に注記）。
+#   推定が無い鞍は M のまま。大井3年分（2025/06〜・1,610鞍）で 馬場あり 48.0%→52.7%、馬場なし 47.5%→50.6%。
+#   効き目の大半は閾値を非対称にしたこと（実際の H が45%あり、±0.3 では M に溜まっていた）。
+#   先頭圏の項だけなら約+1pt で有意でない。11/16-11/18（32鞍）では 21→17 と悪かった。
+#   `--pace-old` でルール93の形（±0.3・馬場が無ければ M）に戻る。`--pace-m` は今までどおり全M。
+PACE_OLD = False
+PACE_K = 0.18
+PACE_CAP = 4
+PACE_H = -0.30
+PACE_S = 0.20
 # ★★ 同じ日（ルール93）、「先頭圏 n頭」── スタートの図の位置（人気へ寄せる前の pos_c1・直近重みづけ）が
 #   SENTOKEN_TH(0.15) 以下の馬の頭数。過去走のない馬は数えない。
 #   大井3年分で 0頭→H31%/S40% … 4頭以上→H64%/S10% と単調に動いた。
@@ -1412,7 +1427,7 @@ def main():
     global CYO_KOTO
     global TAG_OLD
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1434,6 +1449,7 @@ def main():
     SHRINK = '--no-shrink' not in a
     KYORI = '--no-kyori' not in a     # ルール92 ① 距離の増減
     PACE_AUTO = '--pace-m' not in a   # ルール93 ① ペースの帯を推定から自動で出す
+    PACE_OLD = '--pace-old' in a      # ルール97 の前（ルール93 の ±0.3）に戻す
     SENTOKEN = '--no-sentoken' not in a   # ルール93 ② 先頭圏の頭数
     WAKU1 = '--no-waku1' not in a     # ルール92 ② スタートの図の枠
     if KEIKOU:
@@ -1626,14 +1642,27 @@ def main():
             #   中だけだと VFLIP に足しても効かなかった（ルール43の「別物」の形に揃えた）。
             cells = [(r, (WID - x) if R in flip else x,
                       (NL - 1 - ln) if vf else ln) for r, x, ln in cells]
+        pnote = ''
         if R in pace:                     # 手の指定が勝つ（ルール93）
             pc = pace[R]
-        elif PACE_AUTO and baba:          # 馬場が無ければ出さない（ルール27）＝M のまま
+        elif PACE_AUTO and PACE_OLD and baba:   # ルール93 の形（`--pace-old`）。馬場が無ければ M
             _pp = T.race(v, ven, baba)[1] or {}
             _b = T.sui(ven, v['dist'], baba)
             _e, _s = _pp.get('f3'), (_b or {}).get('f3')
             pc = ('m' if (_e is None or _s is None) else
                   'h' if _e < _s - PACE_TH else 's' if _e > _s + PACE_TH else 'm')
+        elif PACE_AUTO and not PACE_OLD:  # ルール97 ── 先頭圏の頭数を足し、閾値を非対称に
+            _pp = T.race(v, ven, baba)[1] or {}
+            _b = T.sui(ven, v['dist'], baba)   # 馬場が無ければ全馬場の水準（図に出ている数字と同じ）
+            _e, _s = _pp.get('f3'), (_b or {}).get('f3')
+            if _e is None or _s is None:  # 推定が無い（全頭過去走なし等）→ M のまま、何も言わない
+                pc = 'm'
+            else:
+                _nf = sum(1 for r in rows if r.get('pos_c1') is not None and r['pos_c1'] <= SENTOKEN_TH)
+                _z = (_e - _s) - PACE_K * min(_nf, PACE_CAP)
+                pc = 'h' if _z < PACE_H else 's' if _z > PACE_S else 'm'
+                if not baba:
+                    pnote = '<small class="pnote">（馬場未発表・全馬場の水準）</small>'
         else:
             pc = 'm'
         nsen = (sum(1 for r in rows if r.get('pos_c1') is not None and r['pos_c1'] <= SENTOKEN_TH)
@@ -1920,7 +1949,7 @@ def main():
         body.append(
             tmpl
             % (v['R'], v.get('start') or '', v['dist'], len(v['horses']),
-               html.escape(v.get('cls') or ''), pc, tag, nm, pc, GP.get(pc, 50), eff,
+               html.escape(v.get('cls') or ''), pc, tag, nm + pnote, pc, GP.get(pc, 50), eff,
                pnum(pp, b, plain) + ('　先頭圏 %d頭' % nsen if nsen is not None else ''), kl2, cap,
                NL * LANE + 24, (obi(cells, R in flip, not OBI_NONAME, '--obi-old' in a) if OBI else '')
                 + (ring(cells, ana_sp.get(R, set()), '--each' in a,
