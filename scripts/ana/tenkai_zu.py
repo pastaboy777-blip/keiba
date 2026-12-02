@@ -530,6 +530,12 @@ OBI = False              # --obi
 OBI_NONAME = False       # --obi-noname（帯の名前を出さない。色と境目の線は残る）
 NIGE = False             # --nige
 AGE = False              # --age
+# ★ 2026-12-02 夜（CLAUDE.md ルール94・ルール82）、--age の上げ幅を**2枚の図に描いた順位**の差にした。
+#   それまでは生の pos_c1 / pos_c4 の順位差で、ルール87・89・92（人気・本数・距離・枠）を足した
+#   図の位置と食い違っていた（12/2 大井11R ⑤ +9 → 図では12番目→5番目で +7）。
+#   いまは「スタートの図の順位 − 直線の図の順位」。両方の図を同じ口で組み直して数える
+#   （_age_ranks）。`--age-old` で元の pos_c1 / pos_c4 の順位差に戻る。
+AGE_OLD = False          # --age-old
 ANATAG = False           # --anatag
 # ★★ 2026-11-28、--keikou  大井の鞍だけ、見出しの下に「この距離・この馬場の3年分の形」を1行出す。
 #   元は ooi3y_page/keikou.json（ooi_keikou.py --json）。％が入るので `--plain` / `--no-pct` では出さない。
@@ -953,6 +959,25 @@ def row_of(h, dist, od, ven=None):
                 odds=(o.get('odds') or h.get('odds')))
 
 
+def _age_ranks(horses, dist, od, ven, choku, swap, noswap, soto_s, uchi_s):
+    """--age 用（ルール94）。choku の図を**描くときと同じ手順**で組み直し、
+    馬番 → 図の並び順（0が前）を返す。row_of / arrange の中身は1つも変えない。"""
+    global CHOKU
+    sv = CHOKU
+    CHOKU = choku
+    try:
+        rs = [row_of(h, dist, od, ven) for h in horses]
+        for r in rs:
+            if r['ub'] in soto_s:
+                r['uchi'] = min(r['uchi'], .32)
+            elif r['ub'] in uchi_s:
+                r['uchi'] = max(r['uchi'], .68)
+        rs = arrange(rs, swap, noswap)
+    finally:
+        CHOKU = sv
+    return {r['ub']: i for i, r in enumerate(rs)}
+
+
 def arrange(rows, swap=(), noswap=False):
     """pos を決めて、枠と騎手で位置を直す。過去走なしは鞍の中央。
 
@@ -1355,7 +1380,7 @@ def main():
     global OLD_C4, OLD_NOMB, POS_MEDIAN, FUTATSU, SWAPDU, NOPAST_CENTER
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
-    global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
+    global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
@@ -1366,6 +1391,7 @@ def main():
     OBI_NONAME = '--obi-noname' in a   # 帯の名前を出さない
     NIGE = '--nige' in a
     AGE = '--age' in a
+    AGE_OLD = '--age-old' in a
     ANATAG = '--anatag' in a
     FURYO_SOTO = ('--furyo-soto' in a) or ('--furyo-soto-all' in a)
     FURYO_ALL = '--furyo-soto-all' in a
@@ -1492,6 +1518,13 @@ def main():
             r.setdefault('srank', None)
         sw = [tuple(int(y) for y in p_.split('-')) for p_ in swap_sp.get(R, [])]
         rows = arrange(rows, sw, '--noswap' in a)
+        # ★ ルール94。--age の上げ幅は2枚の図に描いた順位で数える（いまの図は rows の並びそのまま）
+        age_rk = None
+        if AGE and not AGE_OLD and not plain:
+            _me = {r['ub']: i for i, r in enumerate(rows)}
+            _ot = _age_ranks(v['horses'], v['dist'], od, ven, not CHOKU, sw, '--noswap' in a,
+                             soto_sp.get(R, ()), uchi_sp.get(R, ()))
+            age_rk = (_ot, _me) if CHOKU else (_me, _ot)    # (スタートの図, 直線の図)
         # ★ 先頭候補（2026-11-14、ユーザーの指示・CLAUDE.md ルール44）
         #   先頭2頭の pos が FUTATSU_DP(0.06) 未満しか離れていない鞍は、どちらが引くか
         #   1頭に絞れない。120鞍で測ると、そういう鞍（114鞍中61鞍）の的中は
@@ -1793,11 +1826,15 @@ def main():
                 q.sort(key=lambda r: r['pos_c1'])
                 hdl.append((R, 'nige', '逃げ馬',
                             _nm(q[0]) if q else ''))
-            if AGE:
+            if AGE and age_rk:
+                q = [r for r in pr if r['ub'] in age_rk[0] and r['ub'] in age_rk[1]]
+                a1, a2 = age_rk
+            if AGE and not age_rk:
                 q = [r for r in pr if r.get('pos_c1') is not None
                      and r.get('pos_c4') is not None]
                 a1 = {r['ub']: i for i, r in enumerate(sorted(q, key=lambda r: r['pos_c1']))}
                 a2 = {r['ub']: i for i, r in enumerate(sorted(q, key=lambda r: r['pos_c4']))}
+            if AGE:
                 up = sorted(((a1[r['ub']] - a2[r['ub']], r) for r in q
                              if a1[r['ub']] - a2[r['ub']] >= 1),
                             key=lambda t: -t[0])
