@@ -802,15 +802,36 @@ SHRINK = True
 SHRINK_K = {False: 1.5, True: 3.0}
 
 
+# ★ 2026-12-02 夜、人気へ寄せる前の「過去走の位置」に2つ足す（CLAUDE.md ルール92・ルール82）。
+#   大井3年分 1,694鞍（2025/06〜・馬番順でリークなし）で測った。
+#   ① 距離の増減（両方の図）… p += −0.05 ×（今日の距離 − 前走の距離）/ 400
+#      距離を延ばす馬は前へ、短縮の馬は後ろへ。直線の図は「4角0.7＋最初の角0.3」のあとに足す。
+#      前走＝出馬表の past[0]（新しい順の先頭）。距離が無ければ足さない。`--no-kyori` で止まる。
+#   ② 枠（スタートの図だけ・全距離）… p += 0.06 ×（枠 − 4.5）/ 7。内枠が前、外枠が後ろ。
+#      枠は内度と同じ値（row_of の waku）。`--no-waku1` で止まる。
+#   2つ合わせて スタート 位置のずれ 0.2079→0.2056・先頭 33.8→36.7%（+3.0±1.1pt）・
+#   前2頭に先頭 54.3→57.1%。前半(2025/06〜2026/01)+2.8±1.6・後半(2026/02〜)+3.1±1.5 と両方で出た。
+#   直線 0.2067→0.2059・4角先頭 35.0→35.5% は**誤差の範囲**。
+#   ★ 枠の効きはルール44（南関120鞍「枠を足すのは無効」）と食い違う。こちらは大井1,694鞍。
+#   過去走が無い馬（p が None）には足さない。`--no-ninmix` と `--c4`／`--old` では _mix を通らないので効かない。
+KYORI = True
+WAKU1 = True
+
+
 def _prior(nin):
     return 0.22 + 0.044 * (min(int(nin), 12) - 1)
 
 
-def _mix(p, p1, nin, choku, n=None):
+def _mix(p, p1, nin, choku, n=None, dd=None, waku=None):
     if not NINMIX or p is None:
         return p
     if choku and p1 is not None:
         p = 0.7 * p + 0.3 * p1
+    # ★ ルール92。人気へ寄せる前に足す（上の KYORI / WAKU1 の★）
+    if KYORI and dd is not None:
+        p += -0.05 * dd / 400.0
+    if WAKU1 and not choku and waku:
+        p += 0.06 * (waku - 4.5) / 7.0
     if nin:
         if SHRINK and n:
             w = SHRINK_K[choku] / (n + SHRINK_K[choku])
@@ -852,6 +873,11 @@ def row_of(h, dist, od, ven=None):
     e, l, _c, n, ext = T.prof(h, dist)
     o = od.get(h['ub']) or {}
     waku = h.get('waku') or o.get('waku') or 4
+    # ★ ルール92の距離の増減。前走（past[0]・新しい順）の距離が取れたときだけ
+    try:
+        dd = (int(dist) - int(P[0]['dist'])) if (P and P[0].get('dist') and dist) else None
+    except (TypeError, ValueError):
+        dd = None
     # ★ 騎手は出馬表（syutuba.py が拾う jk）を優先。オッズ頁は発走の数時間前まで開かない
     jn, jr = jk_rate(h.get('jk') or o.get('jk'))
     s = SOTO.get(h['name'])
@@ -881,9 +907,9 @@ def row_of(h, dist, od, ven=None):
                 #   OLD_C4 を先に見ているので `--c4` / `--old` の経路は1バイトも変わらない。
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
                      else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
-                               (o.get('nin') or h.get('nin')), True, len(c4) or len(c1)) if CHOKU
+                               (o.get('nin') or h.get('nin')), True, len(c4) or len(c1), dd) if CHOKU
                      else _mix(pos_of(c1) if c1 else pos_of(c4), None,
-                               (o.get('nin') or h.get('nin')), False, len(c1) or len(c4))),
+                               (o.get('nin') or h.get('nin')), False, len(c1) or len(c4), dd, waku)),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
                 pos_c1=(pos_of(c1) if c1 else (pos_of(c4) if c4 else None)),
@@ -1308,7 +1334,7 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1326,6 +1352,8 @@ def main():
     SENTE4_OLD = '--sente4-old' in a
     NINMIX = '--no-ninmix' not in a
     SHRINK = '--no-shrink' not in a
+    KYORI = '--no-kyori' not in a     # ルール92 ① 距離の増減
+    WAKU1 = '--no-waku1' not in a     # ルール92 ② スタートの図の枠
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
