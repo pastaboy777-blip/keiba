@@ -32,6 +32,16 @@
       **大井1650mだけ直線の図を「→ 右が前（ゴールが右）」にした**（CHOKU_MIGI）。
       **1400mは何も言われていないのでそのまま（左が前）。** この口で旧に戻る。
 
+★ 2026-12-03、**1枚目の pos で「地点の合う過去走が足りない馬」をやわらげる口**（どちらも既定オフ）
+
+  --pos-soft  **地点の合う走がちょうど1本の馬**だけ、pos に**合わない走の代表値**を少し混ぜる
+      （`(1-β)*合う走 + β*合わない走`。β は `--pos-soft-b`、既定0.4）。
+      その群132頭のずれが **0.2578 → 0.2264**（合う走が2本以上ある馬は 0.2020）。
+      **1枚目だけ**（`--chokusen` では何もしない）。中身は pos_soft1 の★★。
+  --daiyo-mix  **地点の合う走が0本の馬（★代用）**だけ、pos を
+      `(1-w)*全走のc1 + w*全走のc4` にする（w は `--daiyo-mix-w`、既定0.5）。
+      いまは c4 だけで代用している（row_of の★）。**1枚目だけ。** 中身は pos_daiyo の★★。
+
 ★ 人に見せる版は2つある（別の口。混ぜない）
 
   --no-pct  **説明のところだけ**を差し替える（2026-11-15、ユーザーの指示 ──
@@ -488,6 +498,22 @@ NOPAST_MAX = 0.26        # 何頭いても全体でこれ以上は広げない�
 #   いままでどおり地点を混ぜる口は **`--pos-mazeru`**。
 POS_MAZERU = False       # True なら地点を混ぜる（直す前の挙動・--pos-mazeru）
 
+# ★★ 2026-12-03、**地点の合う過去走が足りない馬の pos をやわらげる2つの口**（どちらも既定オフ）。
+#   狙い ── 1枚目（最初のコーナーの図）で**今日と同じ地点の過去走が1本しかない馬**の pos が
+#   いちばん外れる。その群 **132頭のずれ 0.2578**（合う走が2本以上ある馬は **0.2020**）。
+#   地点の合わない走の代表値を少しだけ混ぜると、**その群だけ 0.2264** に下がることが測れている。
+#     --pos-soft    合う走がちょうど1本の馬 … (1-β)*合う走 + β*合わない走（β既定0.4）
+#     --daiyo-mix   合う走が0本の馬（★代用） … (1-w)*全走のc1 + w*全走のc4（w既定0.5）
+#   **どちらも1枚目だけ。** `--chokusen`（直線の図）では何もしない ── 直線の pos は c4 で、
+#   地点をそろえる話が最初から関係しない（上の CHOKU の★★①）。
+#   `--pos-median` / `--c4` / `--old` / `--pos-mazeru` の経路も**素通り**（旧の図を1バイトも変えない）。
+#   代表値はどちらも**図が使っているのと同じ関数**で出す（c1 側は pos_of1、c4 側は pos_of）。
+#   ★ **既定は変えていない**（ルール31★）。使うかどうかはユーザーが決める。
+POS_SOFT = False         # --pos-soft
+POS_SOFT_B = 0.4         # 合わない走をどれだけ混ぜるか（--pos-soft-b）
+DAIYO_MIX = False        # --daiyo-mix
+DAIYO_MIX_W = 0.5        # ★代用で c4 をどれだけ見るか（--daiyo-mix-w）
+
 # ★★ 2026-11-16、**直線の図**（`--chokusen`）。ユーザーの指示 ──
 #   「スタートから1コーナー」と「直線」の**2枚**を出せるか。
 #   1枚目＝いまの図（最初の角で組む）、2枚目＝この口（4コーナーで組む）。
@@ -741,6 +767,62 @@ def pos_of1(xs):
     return wmean([xs[i] for i in range(len(xs)) if i != j])
 
 
+def _soft_off():
+    """★ 2026-12-03、`--pos-soft` / `--daiyo-mix` が**素通りする経路**（上の POS_SOFT の★★）。
+    直線の図（CHOKU）は pos が c4 なので地点の話が関係せず、
+    `--pos-median` / `--c4` / `--old` / `--pos-mazeru` は旧の図を引き直す口なので触らない。"""
+    return CHOKU or POS_MEDIAN or OLD_C4 or POS_MAZERU
+
+
+def pos_soft1(c1, c1o):
+    """**1枚目だけ**。`--pos-soft` のときだけ、**地点の合う走がちょうど1本**の馬の pos に
+    **地点の合わない走の代表値**を β だけ混ぜる（2026-12-03・既定オフ）。
+
+        pos = (1 - POS_SOFT_B) * pos_of1(合う走) + POS_SOFT_B * pos_of1(合わない走)
+
+    狙い ── 1枚目で**合う走が1本しかない馬**の pos がいちばん外れている。
+      その群 **132頭のずれ 0.2578**（合う走が2本以上ある馬は **0.2020**）。
+      合わない走の代表値を少し混ぜると、**その群だけ 0.2264** に下がる。
+
+    ★ 代表値は**図が使っているのと同じ `pos_of1()`**（ルール78の「いちばん後ろだった1走を
+      落とす」が入った版）を**合う走・合わない走の両方に**使う。
+      自前で組み直さない（ルール106 ── 図と別の値を測る事故を二度やらない）。
+    ★ 合う走が0本の馬（★代用。そちらは `--daiyo-mix`）と、**2本以上ある馬は動かさない**。
+    ★ `--chokusen` / `--pos-median` / `--c4` / `--old` / `--pos-mazeru` は素通り（_soft_off）。
+    ★ **既定オフ**（ルール31★）。付けなければ出力はバイト単位で同じ。"""
+    p = pos_of1(c1)
+    if p is None or not POS_SOFT or _soft_off() or len(c1) != 1 or not c1o:
+        return p
+    q = pos_of1(c1o)
+    if q is None:
+        return p
+    return (1 - POS_SOFT_B) * p + POS_SOFT_B * q
+
+
+def pos_daiyo(c1a, c4):
+    """**1枚目だけ**。`--daiyo-mix` のときだけ、**地点の合う走が0本の馬（★代用）**の pos を
+    全走の c1 と全走の c4 の**混ぜ物**にする（2026-12-03・既定オフ）。
+
+        pos = (1 - DAIYO_MIX_W) * pos_of1(全走の c1) + DAIYO_MIX_W * pos_of(全走の c4)
+
+    いまは★代用の馬を **c4 だけ**で置いている（row_of の★。`c4` はどの距離にも必ずあるので
+    他の馬と並べられる、という理由）。地点は合わなくても**スタート直後の位置**を持っている馬は
+    いるので、そちらも w のぶんだけ見る、という形。ルール50（★代用は切る理由にならない）と同じ向き。
+
+    ★ `pos_of1()` / `pos_of()` の使い分けは**図と同じ** ── c1 側は pos_of1、c4 側は pos_of。
+    ★ 全走の c1 が1本も無い馬は**動かさない**（いままでどおり c4 だけ）。
+    ★ `--chokusen` / `--pos-median` / `--c4` / `--old` / `--pos-mazeru` は素通り（_soft_off）。
+    ★ `--pos-soft` とは**独立**（両方付けられる。当たる馬が重ならない）。
+    ★ **既定オフ**（ルール31★）。付けなければ出力はバイト単位で同じ。"""
+    p = pos_of(c4)
+    if p is None or not DAIYO_MIX or _soft_off() or not c1a:
+        return p
+    q = pos_of1(c1a)
+    if q is None:
+        return p
+    return (1 - DAIYO_MIX_W) * q + DAIYO_MIX_W * p
+
+
 # ★ 見出しに出す地点名（2026-11-14・CLAUDE.md ルール45）。
 #   最初に記録される角は場と距離でちがう（大井1000m・1200mは3角／大井1400mは2角／川崎900mは3角）。
 #   見出しを「1コーナーでの隊列想定」と決め打ちしていたが、120鞍中49鞍で実際の地点と違っていた。
@@ -864,6 +946,14 @@ def row_of(h, dist, od, ven=None):
     #   「履歴が引けない馬を切らない」（ルール6）・「図から消さない」（ルール22）と同じ向きで、
     #   **代用したことを札で言う**だけにして、位置はちゃんと出す。
     daiyo = bool(NT) and not c1 and bool(c4)
+    # ★ 2026-12-03、`--pos-soft` / `--daiyo-mix` が使う2つ（既定オフ。pos_soft1 / pos_daiyo の★★）。
+    #   c1a ＝ **全走**の c1（地点が合わない走も入れる）／ c1o ＝ **地点の合わない走だけ**の c1。
+    #   口がオフのときは空のまま（＝下の pos の式は従来どおり c1 / c4 だけを見る）。
+    c1a, c1o = [], []
+    if (POS_SOFT or DAIYO_MIX) and not _soft_off():
+        skip = {id(p) for p in Pm}
+        c1a = [x for x in (rel(q, 'c1') for q in P) if x is not None]
+        c1o = [x for x in (rel(q, 'c1') for q in P if id(q) not in skip) if x is not None]
     e, l, _c, n, ext = T.prof(h, dist)
     o = od.get(h['ub']) or {}
     waku = h.get('waku') or o.get('waku') or 4
@@ -894,12 +984,18 @@ def row_of(h, dist, od, ven=None):
                 # ★★ `--chokusen`（直線の図・2026-11-16）は **4角（c4）で組む**。
                 #   代表値の出し方（pos_of）は1枚目とまったく同じにそろえる（上の CHOKU の★★）。
                 #   OLD_C4 を先に見ているので `--c4` / `--old` の経路は1バイトも変わらない。
+                # ★ 2026-12-03、1枚目だけ `--pos-soft`（合う走が1本の馬）と
+                #   `--daiyo-mix`（★代用の馬）を通す（どちらも既定オフ）。
+                #   口がオフなら pos_soft1 は pos_of1、pos_daiyo は pos_of をそのまま返すので、
+                #   **この式の通る経路は1バイトも変わらない**（pos_soft1 / pos_daiyo の★★）。
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
                      else (pos_c4b(c4) if c4 else pos_c4b(c1)) if CHOKU
-                     else (pos_of1(c1) if c1 else pos_of(c4))),
+                     else (pos_soft1(c1, c1o) if c1 else pos_daiyo(c1a, c4))),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
-                pos_c1=(pos_of1(c1) if c1 else (pos_of(c4) if c4 else None)),
+                # ★ pos_c1 は「1枚目の pos」そのものなので、上の pos と同じ口を通す
+                #   （そろえないと --age / --kon が図のxと違う値を見ることになる）。
+                pos_c1=(pos_soft1(c1, c1o) if c1 else (pos_daiyo(c1a, c4) if c4 else None)),
                 pos_c4=(pos_of(c4) if c4 else (pos_of(c1) if c1 else None)),
                 pos4=(st.median(c4) if c4 else None), nopos=False, daiyo=daiyo,
                 gain=(st.median(per) if per else None), l=l, runs=len(P),
@@ -1350,6 +1446,7 @@ def main():
     global C4_BURE, C4_BURE_S, C4_BURE_B
     global CHOKU_HIDARI
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, POS_TRIM, NCOR_REAL
+    global POS_SOFT, POS_SOFT_B, DAIYO_MIX, DAIYO_MIX_W
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1392,6 +1489,14 @@ def main():
     POS_TRIM = '--no-pos-trim' not in a
     # ★ 2026-11-28、過去走の角の数を表で見る旧の挙動に戻す口（ncor() の★★）
     NCOR_REAL = '--ncor-table' not in a
+    # ★ 2026-12-03、1枚目の pos で「地点の合う走が足りない馬」をやわらげる2つの口
+    #   （どちらも既定オフ。上の POS_SOFT の★★・pos_soft1 / pos_daiyo の★★）
+    POS_SOFT = '--pos-soft' in a          # 合う走が1本の馬に、合わない走を β だけ混ぜる
+    if '--pos-soft-b' in a:
+        POS_SOFT_B = float(a[a.index('--pos-soft-b') + 1])
+    DAIYO_MIX = '--daiyo-mix' in a        # ★代用の馬を 全走のc1 と 全走のc4 の混ぜ物にする
+    if '--daiyo-mix-w' in a:
+        DAIYO_MIX_W = float(a[a.index('--daiyo-mix-w') + 1])
     # ★ 2026-11-15、過去走なしを中央に重ねる旧の形に戻す口（上の NOPAST_* の★）
     NOPAST_CENTER = '--nopast-center' in a
     # ★ 2026-11-15、**地点をそろえるのをやめて混ぜる**旧の形に戻す口（上の POS_MAZERU の★★）
