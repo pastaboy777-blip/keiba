@@ -42,6 +42,12 @@
             先頭候補・騎手も消える）。2026-11-12 の「説明文いらない　小文字消して」
             「バレるじゃん」で作ったもの。**--no-pct とは独立で、挙動は変えていない。**
 
+★ 2026-12-02 夜（CLAUDE.md ルール93）
+  ペースの帯（H/M/S）は `--pace` が無い鞍でも、`--baba` があれば推定前3F と水準の前3F の差
+  （±0.3秒）で自動に出す。`--baba` が無ければ M のまま（ルール27）。手の `--pace` が勝つ。
+  ペースの行の右に「先頭圏 n頭」（スタートの図の位置 ≤0.15 の頭数。`--plain` では出さない）。
+  `--pace-m` で自動をやめ、`--no-sentoken` で頭数を消す。2つ付けると直す前とバイト単位で同じ。
+
 ★ 2026-11-15、ユーザーの指示（見本のJRAの展開図と見比べて「いろいろ検証して」
   「足りないところ学んで」）で3つ入れた。中身はそれぞれ shima / pnum / baba_tag の★★。
 
@@ -534,6 +540,22 @@ KEIKOU = False
 #   ただし全頭の並び順に使うと位置のずれが 0.219→0.231 と悪くなるので、**並びは変えず札だけ**にした。
 #   11/30 大井は勝ち馬12頭中8頭が4角先頭で、図の先頭が4角先頭だったのは1鞍だけだった。
 SENTE4 = False
+# ★★ 2026-12-02 夜（ルール93）、ペースの帯（H/M/S）を推定から自動で出す。
+#   いままでは `--pace 7:H` と手で渡さない限り**全鞍M**だった（推定と水準は数字として並べるだけ）。
+#   ルール69の「的中 5/25=20%」は**この既定のMを数えていた**。
+#   → `--pace` の指定があればそれ（手が勝つ）。無ければ、**馬場が渡されていて**（ルール27）
+#     推定前3F（`T.race`）と水準の前3F（`T.sui`）が両方あるときだけ
+#     推定 < 水準−0.3 で H、推定 > 水準+0.3 で S、それ以外 M（`tenkai.py` の main() と同じ ±0.3）。
+#     大井3年分（2025/06〜・1,610鞍）で 48.0%（偶然33%）。
+#   `--pace-m` で元の「`--pace` が無ければ M」に戻る。
+PACE_AUTO = False
+PACE_TH = 0.3
+# ★★ 同じ日（ルール93）、「先頭圏 n頭」── スタートの図の位置（人気へ寄せる前の pos_c1・直近重みづけ）が
+#   SENTOKEN_TH(0.15) 以下の馬の頭数。過去走のない馬は数えない。
+#   大井3年分で 0頭→H31%/S40% … 4頭以上→H64%/S10% と単調に動いた。
+#   ペースの行の右に出す。％は含まないので `--no-pct` でも出す。`--plain` では出さない。`--no-sentoken` で止まる。
+SENTOKEN = False
+SENTOKEN_TH = 0.15
 # ★★★ 2026-12-02（ルール91）。上の「39.3%」は**測り方の誤り**だった。rows が着順で並んだまま min() を取り、
 #   同じ値の馬が並ぶと上の着の馬を拾っていた（リーク）。馬番順に直すと 32.2% で、**図の直線の並びの1番目（34.2%）より低い**。
 #   札を2番目の候補として見ても「図の1番目か札」48.9% ＜「図の1・2番目」**52.5%**（大井3年分1,622鞍・`ev_sente4.py`）。
@@ -1334,7 +1356,7 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1353,6 +1375,8 @@ def main():
     NINMIX = '--no-ninmix' not in a
     SHRINK = '--no-shrink' not in a
     KYORI = '--no-kyori' not in a     # ルール92 ① 距離の増減
+    PACE_AUTO = '--pace-m' not in a   # ルール93 ① ペースの帯を推定から自動で出す
+    SENTOKEN = '--no-sentoken' not in a   # ルール93 ② 先頭圏の頭数
     WAKU1 = '--no-waku1' not in a     # ルール92 ② スタートの図の枠
     if KEIKOU:
         try:
@@ -1537,7 +1561,18 @@ def main():
             #   中だけだと VFLIP に足しても効かなかった（ルール43の「別物」の形に揃えた）。
             cells = [(r, (WID - x) if R in flip else x,
                       (NL - 1 - ln) if vf else ln) for r, x, ln in cells]
-        pc = pace.get(R, 'm')
+        if R in pace:                     # 手の指定が勝つ（ルール93）
+            pc = pace[R]
+        elif PACE_AUTO and baba:          # 馬場が無ければ出さない（ルール27）＝M のまま
+            _pp = T.race(v, ven, baba)[1] or {}
+            _b = T.sui(ven, v['dist'], baba)
+            _e, _s = _pp.get('f3'), (_b or {}).get('f3')
+            pc = ('m' if (_e is None or _s is None) else
+                  'h' if _e < _s - PACE_TH else 's' if _e > _s + PACE_TH else 'm')
+        else:
+            pc = 'm'
+        nsen = (sum(1 for r in rows if r.get('pos_c1') is not None and r['pos_c1'] <= SENTOKEN_TH)
+                if (SENTOKEN and not plain) else None)
         tag, nm, eff = LAB.get(pc, LAB['m'])
         b = T.sui(ven, v['dist'], baba)
         # ★ 2026-11-15、推定タイム（pnum の★★）。`race()` の2つめが推定を持っている。
@@ -1793,7 +1828,7 @@ def main():
             tmpl
             % (v['R'], v.get('start') or '', v['dist'], len(v['horses']),
                html.escape(v.get('cls') or ''), pc, tag, nm, pc, GP.get(pc, 50), eff,
-               pnum(pp, b, plain), kl2, cap,
+               pnum(pp, b, plain) + ('　先頭圏 %d頭' % nsen if nsen is not None else ''), kl2, cap,
                NL * LANE + 24, (obi(cells, R in flip, not OBI_NONAME) if OBI else '')
                 + (ring(cells, ana_sp.get(R, set()), '--each' in a,
                      (a[a.index('--ring-color') + 1] if '--ring-color' in a else None),
