@@ -1171,7 +1171,7 @@ def place(rows):
     return shima(out, max(1, len(lanes)))
 
 
-def obi(cells, left_front, label=True):
+def obi(cells, left_front, label=True, old=False):
     """図を前から3等分して帯を敷く（--obi・2026-11-17）。
 
     帯は**順番**で割る（頭数÷3）。相対位置の値で割らないのは、鞍によって
@@ -1205,9 +1205,22 @@ def obi(cells, left_front, label=True):
         h += '<div class="obiL" style="left:%dpx"></div>' % x
     # ★ 2026-11-17、ユーザーの指示 ──「前の帯というのも消して」。
     #   帯の色と境目の線は残して、名前（前の帯 5頭 …）だけ出さない口。
-    if label:
+    if label and old:
         for cls, lo, hi, lab in seg:
             h += '<div class="obiT %s" style="left:%dpx">%s</div>' % (cls, lo + 10, lab)
+    elif label:
+        # ★ 2026-12-03（ルール95）。中の帯が狭いと「中の帯 n頭」と「後ろの帯」が重なって
+        #   頭数が隠れていた（12/3 大井11R）。名前の幅を見積もり、左隣の名前にかかるものは
+        #   **同じ段のまま右へずらす**（1段下げると馬の絵の下に隠れたので段は変えない）。
+        #   帯・境目の線・馬の left/top は動かない。CSS は変えない。`--obi-old` で元の位置に戻る。
+        def _w(t):          # 15px・太字・字間.06em・左右の余白9px ずつの見積もり
+            return 18 + sum(10 if ord(c) < 128 else 17 for c in t)
+        end, xx = -99, {}
+        for cls, lo, hi, lab in sorted(seg, key=lambda z: z[1]):   # 左から順に詰める
+            xx[cls] = max(lo + 10, end + 8)
+            end = xx[cls] + _w(lab)
+        for cls, lo, hi, lab in seg:                                 # 出す順は元のまま
+            h += '<div class="obiT %s" style="left:%dpx">%s</div>' % (cls, xx[cls], lab)
     return h
 
 
@@ -1675,7 +1688,11 @@ def main():
             #   **替えるのは文字だけ** ── 札の形・色・大きさ・位置、出す条件（FUTATSU_DP）、
             #   `--no-futatsu` で止まること、`--plain` で出ないことは1つも変えていない。
             #   `--chokusen` なしの文字は「先頭候補」のまま（1バイトも変えていない）。
-            if r['ub'] in sente:
+            # ★ 2026-12-03（ルール95）。直線の図で赤い「4角先頭候補」（--sente4）と同じ馬に
+            #   青い「4角 先頭候補」が重なって出ていた（12/3 大井11R ⑦⑥）。直線の図では
+            #   赤いほうだけ残す。スタートの図は変えない。`--futatsu-dup` で元どおり両方出る。
+            if r['ub'] in sente and not (CHOKU and SENTE4 and r['ub'] in s4set
+                                         and '--futatsu-dup' not in a):
                 so += '<span class="sente">%s</span>' % (
                     '4角 先頭候補' if CHOKU else '先頭候補')
             if r['chaku']:
@@ -1777,10 +1794,15 @@ def main():
         #   ★ `--plain`（宣伝用）は**1バイトも変えない**。ルール47で `--no-pct` を入れたときと
         #     同じ扱い。足した欄はどれも `--plain` では出さない。
         #   ★ `--no-pct` では**出す**（％を含むが、ユーザーがこの欄を出すと決めた）。
+        #     → 2026-12-03 から「過去の傾向」と kl2 は `--no-pct` でも出さない（ルール95・下の nobox）。
         #     騎手の札や枠の内率の説明は出さないまま（ルール47は変えない）。
         # B … ペースの箱の2行目。**その日の結果があるときだけ**（前日のカードでは出ない）
+        # ★ 2026-12-03（ルール95）。「過去の傾向」の欄と、その日の結果の行（kl2）は％が入る。
+        #   ルール47「みんなに見せるから展開予想の下に％は出さないで」「秘密にしないと」に合わせ、
+        #   `--no-pct` でも出さない（`--plain` は元から出さない）。`--keikou-box` で元どおり出す。
+        nobox = nopct and '--keikou-box' not in a
         kl2 = ''
-        if kyo and kyo['races'] and not plain:
+        if kyo and kyo['races'] and not plain and not nobox:
             futsu = K.cond(ven, v['dist'], baba) if baba else None
             if not futsu or not futsu['races']:
                 futsu = K.cond(ven, v['dist'])      # その馬場の分が無ければ全馬場で比べる
@@ -1794,7 +1816,7 @@ def main():
                if maruleg and (ana_sp.get(R) or ana2_sp.get(R)) and not plain else '')
         leg = ra_d + leg          # ★ 下がラチ沿いの鞍（VFLIP）はここに出す（枠のすぐ下）
         # A … 過去の傾向（場×距離×馬場。中身は keiko.py。harvest だけを読む）
-        kei = ('' if plain else
+        kei = ('' if plain or nobox else
                '<div class="keiko"><h4>過去の傾向</h4><p><b>%s</b>　%s</p></div>'
                % (html.escape(K.head(ven, v['dist'])), html.escape(K.body(ven, v['dist']))))
         # C … 見解。**`note:R=` があればそちらが優先**（手で書いたものを自動で上書きしない）
@@ -1866,7 +1888,7 @@ def main():
             % (v['R'], v.get('start') or '', v['dist'], len(v['horses']),
                html.escape(v.get('cls') or ''), pc, tag, nm, pc, GP.get(pc, 50), eff,
                pnum(pp, b, plain) + ('　先頭圏 %d頭' % nsen if nsen is not None else ''), kl2, cap,
-               NL * LANE + 24, (obi(cells, R in flip, not OBI_NONAME) if OBI else '')
+               NL * LANE + 24, (obi(cells, R in flip, not OBI_NONAME, '--obi-old' in a) if OBI else '')
                 + (ring(cells, ana_sp.get(R, set()), '--each' in a,
                      (a[a.index('--ring-color') + 1] if '--ring-color' in a else None),
                      '--ring-box' in a)
