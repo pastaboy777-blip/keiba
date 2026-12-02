@@ -516,6 +516,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 #   **どれも付けなければ出力はこれまでと1バイトも変わらない。**
 #     --obi     図を前から3等分して「前の帯／中の帯／後ろの帯」を敷く
 #     --obi-naka-off  「中の帯」の名前だけ出さない（色と境目の線は残る）
+#     --kon      先頭圏に3頭以上いる鞍に「先頭争い」の札（既定オフ・--kon-n で頭数）
 #     --c4-saki  直線の図の先頭だけ「1枚目でも直線でも3番以内で1枚目が前」の馬にする（既定オフ）
 #     --c4-bure  直線の図の pos を、その馬の過去走のばらつきで真ん中へ寄せる（既定オフ）
 #     --nige    見出しの下に「逃げ馬」の行（最初の角の図で先頭に置いた馬）
@@ -531,6 +532,8 @@ C4_SAKI = False          # --c4-saki で直線の図の先頭だけ入れ替え�
 C4_BURE = False          # --c4-bure で直線の図の pos をばらつきで真ん中へ寄せる（既定オフ）
 C4_BURE_S, C4_BURE_B = 0.30, 0.50   # 寄せる強さ／頭打ち（--c4-bure-s / --c4-bure-b）
 NIGE = False             # --nige
+KON = False              # --kon で「先頭争い」の札（2026-12-03・既定オフ）
+KON_TH, KON_N = 0.20, 3  # 先頭圏とみなす pos / 何頭以上で札を出すか
 AGE = False              # --age
 ANATAG = False           # --anatag
 ANA_NIN = 6              # 何番人気以下を穴とみなすか（--ana-nin で変える）
@@ -1327,6 +1330,7 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, OBI_NAKA, C4_SAKI, NIGE, AGE, ANATAG, ANA_NIN
+    global KON, KON_TH, KON_N
     global C4_BURE, C4_BURE_S, C4_BURE_B
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, POS_TRIM, NCOR_REAL
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
@@ -1344,6 +1348,9 @@ def main():
     OBI_NONAME = '--obi-noname' in a   # 帯の名前を出さない
     OBI_NAKA = '--obi-naka-off' not in a   # 中の帯だけ消す（2026-12-01）
     NIGE = '--nige' in a
+    KON = '--kon' in a                # 先頭争いの札（上の KON の★★）
+    if '--kon-n' in a:
+        KON_N = int(a[a.index('--kon-n') + 1])
     AGE = '--age' in a
     ANATAG = '--anatag' in a
     ANA_NIN = int(g('--ana-nin', '6'))
@@ -1711,13 +1718,34 @@ def main():
         # ★★ 2026-11-17、見出しの下に出す行（--nige / --age / --anatag。上の OBI の★★）。
         #   .track の**外**（見出しの下）に出すので、馬の left/top は1pxも動かない。
         #   `--plain` では出さない。
-        if (NIGE or AGE or ANATAG) and not plain:
+        if (NIGE or AGE or ANATAG or KON) and not plain:
             def _mb(n):
                 return chr(0x2460 + n - 1) if 1 <= n <= 20 else '(%d)' % n
 
             def _nm(r):
                 return '%s%s' % (_mb(r['ub']), html.escape(r['name']))
             pr = [r for r in rows if not r.get('nopos')]
+            # ★★ 2026-12-03、`--kon`（既定オフ）。**先頭争いの札。**
+            #   図が「先頭圏（pos_c1 < KON_TH=0.20）」に置いた頭数が KON_N(3) 以上の鞍に出す。
+            #
+            #   きっかけは 12/2 大井10R ── 先頭圏5頭で軸⑭ブライトイメルが6着に崩れ、
+            #   1着②（図5番目）2着⑫（図3番目）3着⑥（**図12番目**）で三連単38,210円。
+            #   ユーザー側の見方「前の争いが混む＝荒れる」。
+            #
+            #   浦和4日＋大井3日の80鞍で測り直したら**場で逆を向いていた**（ルール107）。
+            #     大井(36鞍) … 先頭圏3頭以上 1枚目の先頭的中 **33.3%**(6/18)
+            #                  ／ 2頭以下 **61.1%**(11/18)   ← 28ポイント差
+            #     浦和(44鞍) … 3頭以上 38.7%(12/31) ／ 2頭以下 23.1%(3/13)  ← **逆**
+            #   ルール88（浦和44鞍だけで「崩れるのは先頭圏に馬がいない鞍」と書いた）は
+            #   **大井を足すと成り立たない**。場を混ぜて1つの結論にしてはいけなかった。
+            #
+            #   札は「この鞍は先頭が読みにくい」と言うだけで、**馬の位置は1pxも動かさない**。
+            if KON:
+                q = [r for r in pr if r.get('pos_c1') is not None and r['pos_c1'] < KON_TH]
+                if len(q) >= KON_N:
+                    hdl.append((R, 'kon', '先頭争い %d頭' % len(q),
+                                '　　'.join(_nm(r) for r in
+                                            sorted(q, key=lambda r: r['pos_c1']))))
             if NIGE:
                 q = [r for r in pr if r.get('pos_c1') is not None]
                 q.sort(key=lambda r: r['pos_c1'])
