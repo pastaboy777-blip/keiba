@@ -240,13 +240,24 @@ def pos_of(seq, ub):
     return None
 
 
+def _nk_bad(v, label):
+    """★ 2026-12-02、発走直後に取ると結果頁の人気欄がまだ埋まっておらず、nk に別の数字が入る
+      （12/2 2R は ⑦⑪③ が全部「2」になっていた。確定後に取り直すと 3・4・2）。
+      **その日のラベルの鞍だけ**、最後の行以外の nk に重なりがあれば取り直す。
+      過去の日のファイル（harvest/ など）は今までどおり飛ばすので1件も変わらない。"""
+    if time.strftime("%Y%m%d", time.gmtime(time.time() + 9 * 3600)) not in label:   # 日本時間の今日
+        return False
+    ns = [x.get("nk") for x in v.get("rows", [])[:-1]]
+    return bool(ns) and len(set(ns)) != len(ns)
+
+
 def do_res(base, label):
     store = load(label, "res")
     for R in range(1, 17):
         key = str(R)
         # ★ corner_raw（記号つき）まで入っていれば飛ばす。
         #   古いファイルは corner しか無いので、その鞍だけ取り直しになる
-        if key in store and store[key].get("corner_raw"):
+        if key in store and store[key].get("corner_raw") and not _nk_bad(store[key], label):
             continue
         t = flat(rk(PERF + base + "%02d" % R))
         i = t.find("全着順")

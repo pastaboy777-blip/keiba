@@ -534,6 +534,12 @@ KEIKOU = False
 #   ただし全頭の並び順に使うと位置のずれが 0.219→0.231 と悪くなるので、**並びは変えず札だけ**にした。
 #   11/30 大井は勝ち馬12頭中8頭が4角先頭で、図の先頭が4角先頭だったのは1鞍だけだった。
 SENTE4 = False
+# ★★★ 2026-12-02（ルール91）。上の「39.3%」は**測り方の誤り**だった。rows が着順で並んだまま min() を取り、
+#   同じ値の馬が並ぶと上の着の馬を拾っていた（リーク）。馬番順に直すと 32.2% で、**図の直線の並びの1番目（34.2%）より低い**。
+#   札を2番目の候補として見ても「図の1番目か札」48.9% ＜「図の1・2番目」**52.5%**（大井3年分1,622鞍・`ev_sente4.py`）。
+#   → 札は**図の直線の並びの前2頭**に「4角先頭候補」として出す。12/2 大井は 札 7/12 → 前2頭 8/12。
+#   `--sente4-old` で元の「直近3走の最小・1頭・4角先頭予想」に戻る。
+SENTE4_OLD = False
 KK = None
 # ★★ 2026-11-27、ユーザーの指示「３つ全部」（大井3年分の集計から出した提案）。
 #   **付けなければ出力は1バイトも変わらない**（CSSにクラスが2つ増えるだけ）。
@@ -1302,7 +1308,7 @@ def main():
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
     global CYO_KOTO
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, NINMIX, SHRINK
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1316,7 +1322,8 @@ def main():
     FURYO_SOTO = ('--furyo-soto' in a) or ('--furyo-soto-all' in a)
     FURYO_ALL = '--furyo-soto-all' in a
     KEIKOU = '--keikou' in a
-    SENTE4 = '--sente4' in a
+    SENTE4 = ('--sente4' in a) or ('--sente4-old' in a)
+    SENTE4_OLD = '--sente4-old' in a
     NINMIX = '--no-ninmix' not in a
     SHRINK = '--no-shrink' not in a
     if KEIKOU:
@@ -1454,6 +1461,8 @@ def main():
         _q4 = [r for r in rows if r.get('c4min3') is not None and not r.get('nopos')]
         s4ub = (min(_q4, key=lambda r: (r['c4min3'], r.get('pos_c4') if r.get('pos_c4') is not None else 9))['ub']
                 if (SENTE4 and _q4) else None)
+        s4set = ({s4ub} if SENTE4_OLD else
+                 {r['ub'] for r in [r for r in rows if not r.get('nopos')][:2]} if SENTE4 else set())
         cells, NL = place(rows)
         if (ven, v['dist']) in MIRROR:
             flip.add(R)
@@ -1530,8 +1539,8 @@ def main():
             #   `--plain` では出さない。
             #   ★ 2026-11-25、ユーザーの指示「3頭くらいにして」で ana_pick() が選んだ
             #     馬だけに出す（4角で前に行ける順に ANA_MAX 頭まで）。
-            if SENTE4 and CHOKU and not plain and r['ub'] == s4ub:
-                so += '<span class="sente4">4角先頭予想</span>'
+            if SENTE4 and CHOKU and not plain and r['ub'] in s4set:
+                so += '<span class="sente4">%s</span>' % ('4角先頭予想' if SENTE4_OLD else '4角先頭候補')
             if ANATAG and not plain and r['ub'] in anaset:
                 so += '<span class="anam">穴　道中で下げない</span>'
             # ★★ 2026-11-27（上の FURYO_SOTO / JK_NINHI の★★）。`--plain` では出さない。

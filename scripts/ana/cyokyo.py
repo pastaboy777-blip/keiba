@@ -78,6 +78,9 @@ def main():
     rs = (range(1, 13) if "--all" in sys.argv
           else [int(x) for x in sys.argv[3:] if x.isdigit()])
     # ★ 2026-11-15、保存する口（--json）。鞍→馬番 ＝ tenkai_zu.py --cyokyo が読む形。
+    # ★ 2026-12-02、`--json` のうしろにファイル名が無いと IndexError で落ちていた。言葉で止める。
+    if "--json" in sys.argv and sys.argv.index("--json") + 1 >= len(sys.argv):
+        sys.exit("--json のうしろに保存先のファイル名が要ります（例: --json out/cyokyo1202.json）")
     jp = (sys.argv[sys.argv.index("--json") + 1] if "--json" in sys.argv else None)
     out = {}
     for R in rs:

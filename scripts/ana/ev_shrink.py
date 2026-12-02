@@ -26,11 +26,11 @@ def pos(h,nin,v,choku):
             w=v['k']/(n+v['k'])
         p=(1-w)*p+w*pr
     return p,n
-V=[dict(mode='cur')]+[dict(mode='sh',k=k) for k in (0.5,0.75,1,1.5,2,3,4)]
-NP=[False,True]
+V=[dict(mode='cur')]+[dict(mode='sh',k=k) for k in (1.5,3)]
+NP=[True]
 res={}
 for r in rs:
-    rows=r['rows']
+    rows=sorted(r["rows"],key=lambda x:x["ub"])  # 着順のまま並べると同点で上の着を拾う（リーク）
     if r['day']>='20250601':
         for choku in (True,False):
             key='_r4' if choku else '_r1'
@@ -40,7 +40,7 @@ for r in rs:
             for vi,v in enumerate(V):
               for npr in NP:
                 ps={}
-                for x in rows:
+                for x in sorted(rows, key=lambda x: x["ub"]):
                     p,n=pos(hist.get(x['name'],[]),x.get('nin'),v,choku)
                     ps[x['ub']]=(p,n)
                 known=[p for p,n in ps.values() if p is not None]
@@ -48,7 +48,7 @@ for r in rs:
                 for u,(p,n) in ps.items():
                     if p is None: ps[u]=((prior(rows_n[u]) if npr and rows_n.get(u) else mid),0) if False else ps[u]
                 full={}
-                for x in rows:
+                for x in sorted(rows, key=lambda x: x["ub"]):
                     p,n=ps[x['ub']]
                     if p is None: p=prior(x['nin']) if (npr and x.get('nin')) else mid
                     full[x['ub']]=p
@@ -58,7 +58,7 @@ for r in rs:
                 d=res.setdefault((choku,vi,npr),[0,0,0,0])
                 d[0]+=e*len(act);d[1]+=len(act);d[2]+=order[0]==lead;d[3]+=1
                 # few-history subset error
-    for x in rows:
+    for x in sorted(rows, key=lambda x: x["ub"]):
         hist.setdefault(x['name'],[]).insert(0,(x['_r1'],x['_r4']))
         del hist[x['name']][5:]
 for (choku,vi,npr),d in sorted(res.items()):
