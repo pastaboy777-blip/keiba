@@ -1353,6 +1353,13 @@ def main():
     #   当日の結果が無ければこの行は出ない ── 前日のカードでは出ないということ。
     kyo = K.kyou([x for x in g('--kyou', '').split(',') if x]) if g('--kyou') else None
     plain = '--plain' in a          # 人に見せる版（数値を落とす）
+    # ★ 2026-12-03（ルール98）、ユーザーの言葉「他の人に見せるから」「要素しられたくないので」「馬名だけで」。
+    #   `--namae-only` … 馬（絵・馬番・馬名）と鞍の見出し（1R・距離・頭数）・向きの1行だけにする。
+    #   `--plain` を含み、さらにペースの帯（ラベル・ゲージ・「→ …」の行）・「過去走なし」・帯の名前を出さない。
+    #   付けなければ何も変わらない（`--plain` もそのまま）。
+    NAMAE = '--namae-only' in a
+    if NAMAE:
+        plain = True
     # ★ 2026-11-15、ユーザーの指示 ──「みんなに見せるから展開予想の下に％は出さないで」
     #   「**秘密にしないと**」「**こんな感じで出して　説明のところ**」（見本の画像つき）。
     #   --no-pct は**説明のところだけ**を差し替える口。
@@ -1435,7 +1442,7 @@ def main():
     # ★ 2026-11-17 に足した4つ（上の OBI の★★）。付けなければ出力は変わらない。
     OBI = '--obi' in a
     TAG_OLD = '--tag-old' in a   # ルール96 の札の箱・帯の名前の重なり直しを止める
-    OBI_NONAME = '--obi-noname' in a   # 帯の名前を出さない
+    OBI_NONAME = '--obi-noname' in a or '--namae-only' in a   # 帯の名前を出さない（ルール98）
     NIGE = '--nige' in a
     AGE = '--age' in a
     AGE_OLD = '--age-old' in a
@@ -1759,7 +1766,7 @@ def main():
             if r['mbtag'] and not plain:
                 so += '<span class="%s">過去 %s</span>' % (
                     'jin' if r['mbtag'][0] == '内' else 'jout', r['mbtag'])
-            if r['nopos']:
+            if r['nopos'] and not NAMAE:   # ルール98: --namae-only では出さない
                 so += '<span class="nopast">過去走なし</span>'
             # ★ 2026-11-15、同じ地点（角の数）の過去走が1本も無く、4角で代用した馬の札。
             #   既存の札（.nopast / .sente）とまったく同じ形・大きさで、色だけ新しい。
@@ -1946,6 +1953,14 @@ def main():
             '<div class="track" style="height:%dpx"><div class="goal'
             + (' l' if R in flip else '')
             + '"></div>%s%s</div>%s%s%s</div>')
+        if NAMAE:   # ルール98: ペースの帯を丸ごと出さない（ラベル・ゲージ・「→ …」の行）。数は揃えたまま中身を捨てる
+            tmpl = (tmpl.replace('<span class="pace p-%s"><b>%s</b> %s</span>',
+                                 '<!--%s%s%s-->')
+                    .replace('<div class="pbar p-%s"><div class="gauge"><div class="gz z1">ゆっくり</div>'
+                             '<div class="gz z2">ふつう</div><div class="gz z3">速い</div>'
+                             '<div class="gmark" style="left:%d%%"></div></div>'
+                             '<div class="peff">→ %s<span class="pnum">%s</span></div>%s</div>',
+                             '<!--%s%d%s%s%s-->'))
         body.append(
             tmpl
             % (v['R'], v.get('start') or '', v['dist'], len(v['horses']),
@@ -1958,6 +1973,8 @@ def main():
                 + ring(cells, ana2_sp.get(R, set()), '--each2' in a or '--each' in a,
                        (a[a.index('--ring-color2') + 1] if '--ring-color2' in a else None),
                        '--ring-box2' in a)), '\n'.join(hh), leg, kei, viw))
+        if NAMAE:   # 捨てた中身（帯・推定の数字）をHTMLにも残さない
+            body[-1] = re.sub(r'<!--.*?-->', '', body[-1], flags=re.S)
     # ★ 2026-11-11、ユーザーの指示 ──「1コーナーでの隊列想定は一番上に書いて」。
     #   --plain でも必ず残す。図が「どの地点の絵か」は数値ではなく、読み違いを防ぐ行。
     # ★ 向きは**この図に入っている鞍**で決める（2026-11-14）。
