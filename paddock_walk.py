@@ -60,11 +60,15 @@ def flow_signals(frames):
     for cur in frames[1:]:
         flow = cv2.calcOpticalFlowFarneback(
             prev, cur, None,
-            pyr_scale=0.5, levels=3, winsize=21,
+            pyr_scale=0.5, levels=3, winsize=25,
             iterations=3, poly_n=5, poly_sigma=1.1, flags=0)
         fx, fy = flow[..., 0], flow[..., 1]
+        # パン補正：カメラ全体の動き(中央値)を引く。パドックの追いカメラだと
+        # これをしないと「流れる背景」を拾い、追われて止まってる馬を取りこぼす。
+        fx = fx - np.median(fx)
+        fy = fy - np.median(fy)
         mag = np.sqrt(fx * fx + fy * fy)
-        moving = mag > max(0.3, np.percentile(mag, 75))  # 動いてる画素だけ
+        moving = mag > max(0.5, np.percentile(mag, 88))  # 背景と違う動き＝馬の脚/頭
         def mean_on(arr, band):
             m = moving[band]
             a = arr[band]
@@ -166,18 +170,18 @@ def _row(label, val, unit, note):
 
 def render(a, title="パドック常歩 解析"):
     reg = a["regularity"]
-    reg_note = ("リズム一定＝落ち着き・歩様スムーズ" if (reg or 0) >= 0.6
-                else "やや不規則＝硬さ/入れ込みの可能性" if reg is not None else "—")
+    reg_note = ("リズム一定＝落ち着き・歩様スムーズ" if (reg or 0) >= 0.45
+                else "光学フローでは低く出がち＝参考値。歩様の精査は骨格AI(Colab)版で"
+                if reg is not None else "—")
     tempo = a["tempo_per_min"]
-    tempo_note = ("ゆったり＝落ち着き" if (tempo or 0) < 55
-                  else "速め＝活気/入れ込み気味" if (tempo or 0) > 70 else "標準域")
+    tempo_note = "体の上下動の周期（常歩の目安。良否の断定はしない）"
     rows = "".join([
-        _row("テンポ", tempo, " 歩/分", tempo_note),
+        _row("上下動テンポ", tempo, " /分", tempo_note),
         _row("リズム規則性", reg, "", reg_note),
-        _row("上下動(トモの送り)", a["bounce_body"], "", "大きい＝推進を使えてる（相対値）"),
-        _row("頭の上下", a["bounce_head"], "", "大きなうなずき＝常歩で体を使えてる印"),
-        _row("頭/体 比", a["head_body_ratio"], "", "極端に大＝頭が気になる/落ち着き欠く手がかり"),
-        _row("左右ブレ", a["lateral_sway"], "", "大きい＝歩様の乱れ/ふらつき"),
+        _row("上下動(トモの送り)", a["bounce_body"], "", "相対値。大きいほど体を上下に使えてる傾向"),
+        _row("頭の上下", a["bounce_head"], "", "常歩のうなずき（相対値）"),
+        _row("頭/体 比", a["head_body_ratio"], "", "常歩は頭>体が普通。極端な差だけ注目（参考値）"),
+        _row("左右ブレ", a["lateral_sway"], "", "カメラのパン残りに影響されやすい（参考値）"),
         _row("動きの割合", a["activity"], "", "1に近い＝止まらず歩き続けてた"),
     ])
     return f"""<!doctype html><meta charset="utf-8"><title>{_html.escape(title)}</title>
