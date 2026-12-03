@@ -1358,6 +1358,7 @@ def main():
     #   `--plain` を含み、さらにペースの帯（ラベル・ゲージ・「→ …」の行）・「過去走なし」・帯の名前を出さない。
     #   付けなければ何も変わらない（`--plain` もそのまま）。
     NAMAE = '--namae-only' in a
+    NAMAE_NOSENTE = '--namae-nosente' in a   # --namae-only で「4角先頭候補」も出さない（ルール98）
     if NAMAE:
         plain = True
     # ★ 2026-11-15、ユーザーの指示 ──「みんなに見せるから展開予想の下に％は出さないで」
@@ -1703,7 +1704,10 @@ def main():
             #   `--plain` では出さない。
             #   ★ 2026-11-25、ユーザーの指示「3頭くらいにして」で ana_pick() が選んだ
             #     馬だけに出す（4角で前に行ける順に ANA_MAX 頭まで）。
-            if SENTE4 and CHOKU and not plain and r['ub'] in s4set:
+            # ★ 2026-12-03（ルール98の追加）、ユーザーの言葉「4角先頭候補だけ残して」。
+            #   `--namae-only` でもこの赤い札だけは出す（他の札・帯は出さないまま）。
+            #   `--namae-nosente` で出さない（＝追加前の --namae-only とバイト単位で同じ）。
+            if SENTE4 and CHOKU and (not plain or (NAMAE and not NAMAE_NOSENTE)) and r['ub'] in s4set:
                 so += '<span class="sente4">%s</span>' % ('4角先頭予想' if SENTE4_OLD else '4角先頭候補')
             if ANATAG and not plain and r['ub'] in anaset:
                 so += '<span class="anam">穴　道中で下げない</span>'
