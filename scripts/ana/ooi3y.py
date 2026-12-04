@@ -14,6 +14,12 @@
     いまの図の出力が変わる（ルール38）。**混ぜるかどうかはユーザーが決める。**
   - 取り方・中身の形は harvest.py の do_res と**まったく同じ**（DATA だけ差し替えて呼ぶ）。
 
+★ 2026-12-04 に船橋も取れるようにした（`--ven 船橋`）。**--ven を付けなければ大井で、前とまったく同じ。**
+  python3 ooi3y.py --ven 船橋 --scan 20231201 20261204   # harvest_funa3y/・ラベル funaYYYYMMDD・場コード19
+  python3 ooi3y.py --ven 船橋 --seed     # 南関の cal.json（2026年）と harvest/fun*_res.json を写して取り直しを省く
+  python3 ooi3y.py --ven 船橋 --harvest
+  場コード 19＝船橋 は楽天の頁で確かめた（2026/11/05 の一覧の 2026110519140804 → 成績頁「第8回 船橋競馬 第4日」）。
+
 ★ 楽天に絞られたら harvest.py が Blocked で止まる。粘らない。数時間空けて続きから。
 """
 import os, sys, re, json, time, datetime as dt
@@ -22,7 +28,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import harvest as H
 
-OUT = os.path.join(HERE, "harvest_ooi3y")
+# 場 → （楽天の場コード, ラベルの頭, 置き場所）。既定は大井。
+VENUES = {"大井": ("20", "ooi", "harvest_ooi3y"), "船橋": ("19", "funa", "harvest_funa3y")}
+VEN = sys.argv[sys.argv.index("--ven") + 1] if "--ven" in sys.argv else "大井"
+JYO, PFX, DIR = VENUES[VEN]
+OUT = os.path.join(HERE, DIR)
 CAL = os.path.join(OUT, "cal.json")
 SLEEP = 3.0
 MIN_R = 8
@@ -43,14 +53,14 @@ def scan(d0, d1):
         key = a.strftime("%Y%m%d")
         if key not in C:
             t = H.rk("https://keiba.rakuten.co.jp/race_card/list/RACEID/%s0000000000" % key)
-            ids = {r[:16] for r in re.findall(r"(%s20\d{8})" % key, t)}
+            ids = {r[:16] for r in re.findall(r"(%s%s\d{8})" % (key, JYO), t)}
             C[key] = sorted(ids)[0] if ids else ""
             if C[key]:
                 print(key, C[key], flush=True)
             json.dump(C, open(CAL, "w"), indent=0, sort_keys=True)
             time.sleep(SLEEP)
         a += dt.timedelta(days=1)
-    print("走査ずみ %d日 ／ 大井の開催日 %d" % (len(C), sum(1 for v in C.values() if v)))
+    print("走査ずみ %d日 ／ %sの開催日 %d" % (len(C), VEN, sum(1 for v in C.values() if v)))
 
 
 def n_res(label):
@@ -63,16 +73,16 @@ def n_res(label):
 
 def todo():
     C = load_cal()
-    return [(d, b) for d, b in sorted(C.items()) if b and n_res("ooi" + d) < MIN_R]
+    return [(d, b) for d, b in sorted(C.items()) if b and n_res(PFX + d) < MIN_R]
 
 
 def harvest(mx=None):
     T = todo()[:mx] if mx else todo()
-    print("大井 … %d日ぶん" % len(T), flush=True)
+    print("%s … %d日ぶん" % (VEN, len(T)), flush=True)
     for i, (d, b) in enumerate(T, 1):
         print("\n[%d/%d] %s %s" % (i, len(T), d, b), flush=True)
         try:
-            H.do_res(b, "ooi" + d)
+            H.do_res(b, PFX + d)
         except H.Blocked as e:
             print("\n★ 止めました（絞られている可能性）:", e, flush=True)
             sys.exit(1)
@@ -82,10 +92,10 @@ def harvest(mx=None):
 def stat():
     C = load_cal()
     days = [d for d, b in C.items() if b]
-    got = [d for d in days if n_res("ooi" + d) >= MIN_R]
-    print("走査 %d日（%s … %s）／ 大井の開催日 %d ／ 取得ずみ %d日・%d鞍" % (
-        len(C), min(C) if C else "-", max(C) if C else "-", len(days), len(got),
-        sum(n_res("ooi" + d) for d in days)))
+    got = [d for d in days if n_res(PFX + d) >= MIN_R]
+    print("走査 %d日（%s … %s）／ %sの開催日 %d ／ 取得ずみ %d日・%d鞍" % (
+        len(C), min(C) if C else "-", max(C) if C else "-", VEN, len(days), len(got),
+        sum(n_res(PFX + d) for d in days)))
 
 
 def update():
@@ -102,10 +112,38 @@ def update():
         scan(d0.strftime("%Y%m%d"), d1.strftime("%Y%m%d"))
     harvest()
     py = sys.executable
-    subprocess.run([py, os.path.join(HERE, "ooi_keikou.py"),
-                    "--json", os.path.join(HERE, "ooi3y_page", "keikou.json"),
-                    "--jkjson", os.path.join(HERE, "jk_ninhi_ooi.json")], check=True)
+    if VEN == "大井":
+        subprocess.run([py, os.path.join(HERE, "ooi_keikou.py"),
+                        "--json", os.path.join(HERE, "ooi3y_page", "keikou.json"),
+                        "--jkjson", os.path.join(HERE, "jk_ninhi_ooi.json")], check=True)
+    else:   # 船橋 … funa3y_page/keikou.json だけ（騎手の人気比の札は大井だけの口）
+        os.makedirs(os.path.join(HERE, PFX + "3y_page"), exist_ok=True)
+        subprocess.run([py, os.path.join(HERE, "ooi_keikou.py"), "--ven", VEN,
+                        "--json", os.path.join(HERE, PFX + "3y_page", "keikou.json")], check=True)
     stat()
+
+
+def seed():
+    """南関の cal.json（scripts/ana/cal.json。日付→{場:base16}）で走査ずみの日を写し、
+    harvest/ に同じ base16 で取ってある結果（<cal.pyの場名>MMDD_res.json）を写す。
+    大井3年分も harvest/ のファイルをそのまま使っている（中身はバイト単位で同じ）。
+    写すだけで楽天には1本も取りに行かない。"""
+    import shutil
+    ab = {"20": "ooi", "19": "fun", "18": "ura", "21": "kaw"}[JYO]
+    G = json.load(open(os.path.join(HERE, "cal.json")))
+    C = load_cal(); nc = nf = 0
+    for d, v in sorted(G.items()):
+        b = (v or {}).get(ab, "")
+        if d not in C:
+            C[d] = b; nc += 1
+        if b and C[d] == b and n_res(PFX + d) < MIN_R:
+            for kind in ("res", "names"):
+                src = os.path.join(HERE, "harvest", "%s%s_%s.json" % (ab, d[4:], kind))
+                if os.path.exists(src):
+                    shutil.copyfile(src, os.path.join(OUT, "%s%s_%s.json" % (PFX, d, kind)))
+                    nf += kind == "res"
+    json.dump(C, open(CAL, "w"), indent=0, sort_keys=True)
+    print("cal に %d日 足した ／ harvest/ から %d日ぶん写した" % (nc, nf))
 
 
 def main():
@@ -116,6 +154,8 @@ def main():
         harvest(int(a[a.index("--max") + 1]) if "--max" in a else None)
     elif "--update" in a:
         update()
+    elif "--seed" in a:
+        seed()
     elif "--stat" in a:
         stat()
     else:

@@ -3,6 +3,8 @@
   python3 ooi_keikou.py [<harvestのフォルダ>] [--json out.json] [--md out.md]
 
 既定のフォルダは harvest_ooi3y/（ooi3y.py が集めた大井3年ぶん）。
+★ 2026-12-04 `--ven 船橋` を足した（フォルダ harvest_funa3y/・ファイル funa*_res.json）。
+  付けなければ大井で、出力は前とバイト単位で同じ。
 
 ★ 2026-11-26、ユーザーの依頼 ──「過去3年分　大井競馬の展開隊列図　データ取って！」
   「スタートと直線の2枚ね。ラップと位置と馬券になった馬のポジション」
@@ -87,10 +89,13 @@ def fix_nin(rows):
         r["nin"] = k
 
 
-def load(folder):
+VENUES = {"大井": ("ooi", "harvest_ooi3y"), "船橋": ("funa", "harvest_funa3y")}
+
+
+def load(folder, pfx="ooi"):
     races = []
-    for f in sorted(glob.glob(os.path.join(folder, "ooi*_res.json"))):
-        m = re.search(r"ooi(\d{8}|\d{4})", os.path.basename(f))
+    for f in sorted(glob.glob(os.path.join(folder, pfx + "*_res.json"))):
+        m = re.search(pfx + r"(\d{8}|\d{4})", os.path.basename(f))
         day = m.group(1) if m else ""
         try:
             D = json.load(open(f))
@@ -137,9 +142,11 @@ def rate(a, b):
 
 def main():
     a = sys.argv[1:]
+    ven = a[a.index("--ven") + 1] if "--ven" in a else "大井"
+    pfx, d0 = VENUES[ven]
     folder = next((x for x in a if not x.startswith("--") and os.path.isdir(x)),
-                  os.path.join(HERE, "harvest_ooi3y"))
-    races = load(folder)
+                  os.path.join(HERE, d0))
+    races = load(folder, pfx)
     R = {"folder": folder, "races": len(races),
          "days": len({r["day"] for r in races}),
          "span": [min(r["day"] for r in races), max(r["day"] for r in races)] if races else None}
@@ -363,9 +370,22 @@ def main():
                if v["n"] >= 300 and v["人気比"] is not None}
         json.dump(out, open(a[a.index("--jkjson") + 1], "w"), ensure_ascii=False, indent=0)
 
+    # ── 2026-12-04、枠の内率（4角で併走したとき、いちばん内にいた割合。jk_soto.py / waku_soto.json と同じ数え方）。
+    #   大井の出力を変えないため、--ven で大井以外を渡したときだけ足す（大井の値は tenkai_zu.WK_OOI にある）。
+    if ven != "大井":
+        wu = collections.defaultdict(lambda: [[0, 0] for _ in range(9)])
+        for rc in races:
+            for r in rc["rows"]:
+                if r.get("_side") in ("内", "中", "外") and 1 <= r.get("waku", 0) <= 8:
+                    for bb in (rc["baba"], "全"):
+                        c = wu[bb][r["waku"]]; c[0] += 1; c[1] += r["_side"] == "内"
+        R["waku_uchi"] = {bb: [[n, rate(w, n)] for n, w in v[1:]] +
+                          [[sum(n for n, _ in v), rate(sum(w for _, w in v), sum(n for n, _ in v))]]
+                          for bb, v in wu.items()}
+
     if "--json" in a:
         json.dump(R, open(a[a.index("--json") + 1], "w"), ensure_ascii=False, indent=1, sort_keys=True)
-    print("大井 %d日・%d鞍（%s … %s）" % (R["days"], R["races"], *(R["span"] or ["-", "-"])))
+    print("%s %d日・%d鞍（%s … %s）" % (ven, R["days"], R["races"], *(R["span"] or ["-", "-"])))
     for c in ("全距離|全", "1200m|全", "1400m|全", "1600m|全"):
         if c in R["choku_pos"]:
             print("直線(4角) %-10s" % c, R["choku_pos"][c])
