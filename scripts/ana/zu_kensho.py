@@ -210,6 +210,9 @@ def erabu(card, rs, ven, Rs):
         t2[0], t2[2], 100 * t2[2] / t2[0], t2[3], 100 * t2[3] / t2[0], t2[1]))
 
 
+LAP_OLD = '--lap-old' in __import__('sys').argv   # 2026-12-04 以前の1000mの割り方に戻す
+
+
 def nokori(rs, Rs):
     """**残り600mでの差** と **後3F−前3Fのペース3分類**。
 
@@ -249,9 +252,15 @@ def nokori(rs, Rs):
         ar = {v['ub']: i + 1 for i, v in enumerate(ag)}
         lap = d.get('lap') or []
         pc = None
-        if d['dist'] <= 1000 and len(lap) >= 4:
+        # ★ 2026-12-04、**1000m（ラップ5本）が壊れていた**。
+        #   半分で割ると「後半3F − 前半**2F**」になり、長さの違うものを引いていた
+        #   （12/4 大井1R は 36.5 − 24.0 = +12.5。正しくは前3F 36.1・後3F 36.5 で **+0.4**）。
+        #   harvest の 大井1000m 中央値 +13.20（9鞍）も同じ経路で焼かれている。
+        #   **半分割りは 800m（4本）だけ**にして、5本以上は下の一般の式に落とす。
+        #   旧に戻す口は `--lap-old`。
+        if d['dist'] <= 1000 and len(lap) == 4 or (LAP_OLD and d['dist'] <= 1000 and len(lap) >= 4):
             pc = round(sum(lap[len(lap) // 2:]) - sum(lap[:len(lap) // 2]), 1)
-        elif len(lap) >= 6:
+        elif len(lap) >= 5:
             f3 = sum(lap[1:4]) if lap[0] < 8 else sum(lap[:3])
             pc = round(sum(lap[-3:]) - f3, 1)
         nm = next((n for a, b, n in PB if pc is not None and a <= pc < b), None)
