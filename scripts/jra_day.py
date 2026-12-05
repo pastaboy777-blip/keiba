@@ -191,13 +191,19 @@ def last_result_baba(place: str, date: str) -> tuple[str, dict] | None:
     return day, {sf: v[1] for sf, v in best.items() if v[0][0] == day}
 
 
+# 2026-12-05 修正: JRA公式の JSON に D の枠だけあって中身が空(天候-・芝-・ダ-)のとき、前日の発表を飛ばして
+# 「発表なし→良」に落ちていた(12/6 中京。12/5 の発表は芝良・ダ稍重)。空の枠は数えない。前の動きは --baba-kara-nokosu
+BABA_KARA_NOKOSU = False
+
+
 def decide_baba(date: str, places: list[str], man_t: dict, man_d: dict) -> dict[str, dict]:
     """場ごとに {turf, dirt, why}。"""
     ymd = ymd_of(date)
     hp = baba_happyo() if any(p not in man_t for p in places) else []
     out = {}
     for p in places:
-        mine = sorted([h for h in hp if h["place"] == p and h["ymd"] <= ymd], key=lambda h: h["ymd"])
+        mine = sorted([h for h in hp if h["place"] == p and h["ymd"] <= ymd and (h["turf"] or BABA_KARA_NOKOSU)],
+                      key=lambda h: h["ymd"])
         if p in man_t:
             t, d, why = man_t[p], man_d.get(p, man_t[p]), "手で指定(--baba)"
         elif mine and mine[-1]["ymd"] == ymd and mine[-1]["turf"]:
@@ -593,6 +599,8 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true", help="何を呼ぶかだけ表示")
     ap.add_argument("--baba", default="", help='zenjitsu: 芝の馬場を手で決める "中山=稍,阪神=良"(書いた場は公式の発表より優先)')
     ap.add_argument("--baba-dirt", default="", help="zenjitsu: ダートの馬場を手で決める")
+    ap.add_argument("--baba-kara-nokosu", action="store_true",
+                    help="zenjitsu: 公式の馬場情報の中身が空の枠も数える(2026-12-05 より前の動き。空の枠があると直近の発表を使わず良に落ちる)")
     ap.add_argument("--no-kb", action="store_true", help="zenjitsu: 競馬ブックを取らない")
     ap.add_argument("--zenso-mae", action="store_true", help="展開図を --zenso-mae で作る(前走前の寄せ。既定はオフ)")
     ap.add_argument("--out", help="kensho: 下書きの行き先(既定 notes/live/YYYYMMDD_jra_kensho.md、既にあれば _shita.md)")
@@ -601,6 +609,8 @@ def main() -> None:
         Date.fromisoformat(a.date)
     except ValueError:
         sys.exit("--date は YYYY-MM-DD")
+    global BABA_KARA_NOKOSU
+    BABA_KARA_NOKOSU = a.baba_kara_nokosu
     try:
         {"zenjitsu": zenjitsu, "tojitsu": tojitsu, "kensho": kensho}[a.cmd](a)
     except Stop as e:

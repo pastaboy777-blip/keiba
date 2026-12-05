@@ -146,8 +146,19 @@ def _course_text(html: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
+# 2026-12-05 修正: ページ全体から最初のグレード画像を拾っていたため、出走馬の過去走欄の重賞(キーンランドC G3 など)を
+# その鞍のグレードと取り違えていた(12/6 中山11R ラピスラズリS=リステッド、阪神11R りんくうS=グレードなし が G3 に)。
+# レース名の欄(<span class="race_name">)の中だけを見る。リステッドの画像(alt="リステッド")は L。前の動きは --grade-zentai
+GRADE_ZENTAI = False
+
+
 def _grade(html: str) -> str:
     import html as _h
+    if not GRADE_ZENTAI:
+        rn = re.search(r'<span class="race_name">(.*?)</h2>', html, re.S)
+        if not rn:
+            return ""
+        html = rn.group(1).replace('alt="リステッド"', 'alt="L"')
     m = re.search(GRADE_RX, html)
     return _h.unescape(m.group(1)).replace("Ⅰ", "1").replace("Ⅱ", "2").replace("Ⅲ", "3") if m else ""
 
@@ -410,7 +421,12 @@ def main() -> None:
     ap.add_argument("--zu-extra", default="")
     ap.add_argument("--no-oginai", action="store_true")
     ap.add_argument("--juushou-old", action="store_true")
+    ap.add_argument("--grade-zentai", action="store_true",
+                    help="グレードをページ全体の最初のグレード画像から取る(2026-12-05 より前の動き。過去走欄の重賞を拾う)。"
+                         "キャッシュ data/jra/grade_YYYYMMDD.json があるとそちらが使われる")
     a = ap.parse_args()
+    global GRADE_ZENTAI
+    GRADE_ZENTAI = a.grade_zentai
     ymd = a.date.replace("-", "")
     morning = json.loads((JRA / f"morning_{ymd}.json").read_text(encoding="utf-8"))["places"]
     places = [p for p in (a.place.split(",") if a.place else morning) if p]
