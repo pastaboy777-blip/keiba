@@ -1604,21 +1604,26 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     nod = [r for r in rows if r.get(k) is None]          # 過去走が無い馬も描く(既定は中団に「材料なし」の札。--nashi-ushiro で後方)
     hs += nod
     W, P, G = 940, 22, 138    # 盤面の幅の目安(px)。置くときは % に直すので画面幅が違っても切れない
+    CW, TS = 8, 1             # 馬名1字ぶんの幅・札の幅の倍率(--namae-dai で大きくする)
+    if DAI:
+        G, CW, TS = DAI_G, DAI_CW, DAI_TS
     lb0 = (getattr(fc, "lane", None) or (None,))[0]
     ANA = set(nk_ana(rows)) if NANKAN else set()   # --nankan: 穴 道中で下げない の札
     pad = NK_PAD if (NANKAN and OBI) else 0   # 帯ラベルの余白は --obi のときだけ
 
     def wid(r):   # 名前と札の幅の目安(札1つ +58px)。右隣の馬の名前に札がかからないように
         if yon:   # 2枚目は札を付けない(番号と馬名だけ。過去走なしの札だけ残す)
-            return G + 8 * max(0, len(r.get("name") or "") - 7) + ((80 if r.get("jnashi") else 58) if r.get(k) is None else 0)
+            return G + CW * max(0, len(r.get("name") or "") - 7) + ((80 if r.get("jnashi") else 58) * TS if r.get(k) is None else 0)
         nt = (1 if kikou_tag(r["ub"]) else 0) + (1 if r.get(k) is None else 0) + (1 if lb0 else 0) + (0.4 if r.get("jnashi") else 0) \
             + (0.7 if r.get("zmae") else 0)
         nk = len(kb_list(r["ub"], r.get("name")))   # 厩舎の話の札(短いので 1つ +40px)
         nkh = 0 if KOUHO_OFF else len(r.get("kouho") or [])   # 候補の札(1つ +50px)
-        return G + 8 * max(0, len(r.get("name") or "") - 7) + 58 * nt + 40 * nk + 50 * nkh + (66 if r["ub"] in ANA else 0)
+        return G + CW * max(0, len(r.get("name") or "") - 7) + (58 * nt + 40 * nk + 50 * nkh + (66 if r["ub"] in ANA else 0)) * TS
     flip = (yon_front_is_left(globals().get("_CUR_PLACE")) if yon else
             front_is_left(globals().get("_CUR_PLACE"), globals().get("_CUR_SURF"), globals().get("_CUR_DIST")))
     span = W - 2 * P - 130
+    if DAI:   # 大きい馬名が盤面の端からはみ出さないよう、いちばん長い馬名の幅だけ空ける
+        span = W - 2 * P - max([G + CW * max(0, len(r.get("name") or "") - 7) for r in rows] or [G]) + 8
     # 過去走が無い馬(nod)の前後: 既定は、過去走のある馬が2頭以上いれば その鞍の他馬の予想位置(k)の中央値=中団に
     # 「材料なし」の札で置く(11/22 マイルCS①エルデナリを最後方に置いて勝たれた)。
     # --nashi-ushiro か、過去走のある馬が2頭未満(新馬戦など)なら前のまま(横に散らす。1頭なら最後方)。
@@ -1672,13 +1677,13 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         inv = True
     else:
         inv = False
-    LN = 76
+    LN = DAI_LN if DAI else 76
     hh = []
     for r, x, lane in cells:
         up = r.get("gain") is not None and r["gain"] >= 0.20
         cc = "#4fa8ff" if up else "#b9b9c4"
         wc = WAKU.get(r["waku"], ("#15110d", "#f2f2f4"))
-        img = uma_img(r["waku"], r["ub"], px=64, face_left=flip)
+        img = uma_img(r["waku"], r["ub"], px=DAI_PX if DAI else 64, face_left=flip)
         fig = ('<img class="uk" src="%s" alt="">' % img) if img else HORSE.format(c="#d8c7ae")
         tag = kikou_tag(r["ub"])
         lb = (getattr(fc, "lane", None) or (None,))[0]
@@ -1710,7 +1715,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         chev = '<span class="kc" style="color:%s">%s</span>' % (cc, "&laquo;" if flip else "&raquo;")
         # 盤面の右端に近くて札が長い馬だけ、幅の上限を付けて札を折り返す(右端からはみ出さない)。
         # 目安で外れていない馬は今までと同じ HTML(上限が効かない幅なら見た目も同じ)
-        mw = (';max-width:%.2f%%' % (100 - x / W * 100 - 0.5)) if x + wid(r) - 90 > W else ""
+        mw = (';max-width:%.2f%%' % (100 - x / W * 100 - 0.5)) if x + wid(r) - (20 if DAI else 90) > W else ""
         hh.append('<div class="kh" style="left:%.2f%%;top:%dpx%s"><div class="kf">%s</div>'
                   '<div class="kl"%s><span class="kn" style="background:%s;color:%s">%d</span>%s%s</div></div>'
                   % (x / W * 100, 10 + pad + lane * LN, mw, (chev + fig) if flip else (fig + chev), ' style="flex-wrap:wrap;row-gap:1px"' if mw else "",
@@ -1721,18 +1726,21 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     ring = ""
     want = CIRCLE.get(globals().get("_CUR_RNO"), set())
     sel = [(x, lane) for r, x, lane in cells if r["ub"] in want]
+    sel3 = [(r, x, lane) for r, x, lane in cells if r["ub"] in want]
+    ring_w = lambda r: (DAI_KN + 4 + DAI_CW * len(r.get("name") or "") + 56) if DAI else 158  # noqa: E731
     spread = sel and (CIRCLE_EACH or (max(x for x, _ in sel) - min(x for x, _ in sel)) > W * 0.45)
     if sel and spread:   # 離れている馬は1頭ずつ囲む(間の馬を巻き込まない)
-        ring = "".join('<div class="kring" style="left:calc(%.2f%% - 14px);top:%dpx;width:158px;height:%dpx"></div>'
-                       % (x / W * 100, 10 + l * LN - 8, LN - 2) for x, l in sel)
+        ring = "".join('<div class="kring" style="left:calc(%.2f%% - 14px);top:%dpx;width:%dpx;height:%dpx"></div>'
+                       % (x / W * 100, 10 + l * LN - 8, ring_w(r), LN - 2) for r, x, l in sel3)
     elif sel:   # 指定した馬をまとめて丸1つで囲む。左端と右端の馬を結ぶ向きに傾けた楕円(間の他の馬にかぶりにくい)
         ring = ring_one(sel, W, LN, "", flat=CIRCLE_FLAT)
-    sel2 = [(x, l) for r, x, l in cells if r["ub"] in CIRCLE2.get(globals().get("_CUR_RNO"), set())]
+    sel2r = [(r, x, l) for r, x, l in cells if r["ub"] in CIRCLE2.get(globals().get("_CUR_RNO"), set())]
+    sel2 = [(x, l) for r, x, l in sel2r]
     if CIRCLE2_ONE and sel2:   # --circle2-one: 白丸も大きな丸1つでまとめて囲む
         ring += ring_one(sel2, W, LN, " k2")
-    for x, l in ([] if CIRCLE2_ONE else sel2):
-        ring += ('<div class="kring k2" style="left:calc(%.2f%% - 14px);top:%dpx;width:158px;height:%dpx"></div>'
-                 % (x / W * 100, 10 + l * LN - 8, LN - 2))
+    for r, x, l in ([] if CIRCLE2_ONE else sel2r):
+        ring += ('<div class="kring k2" style="left:calc(%.2f%% - 14px);top:%dpx;width:%dpx;height:%dpx"></div>'
+                 % (x / W * 100, 10 + l * LN - 8, ring_w(r), LN - 2))
     turf = " turf" if globals().get("_CUR_SURF") == "芝" else ""
     legend = ""
     if ring:
@@ -1766,16 +1774,17 @@ def ring_one(sel, W, LN, cls, flat=False):
     """馬の組 sel=[(x, 段)] を丸1つで囲む。既定は左端と右端の馬を結ぶ向きに傾けた楕円(間の他の馬にかぶりにくい)。
     flat=True は傾けずに馬の固まりを囲む横長の楕円(盤面の右端からはみ出さない)。cls=" k2" で白丸"""
     import math
-    pts = sorted(((x + 62) / W * 940, 10 + l * LN + 30) for x, l in sel)
+    ox, oy, lp, hp, fp = (110, 44, 240, 96, 110) if DAI else (62, 30, 150, 62, 70)   # --namae-dai は馬名が大きいぶん広げる
+    pts = sorted(((x + ox) / W * 940, 10 + l * LN + oy) for x, l in sel)
     (ax, ay), (bx, by) = pts[0], pts[-1]
     ang = math.degrees(math.atan2(by - ay, bx - ax))
-    length = math.hypot(bx - ax, by - ay) + 150
-    hgt = 62 + max(abs(y - (ay + (by - ay) * (x - ax) / max(1, bx - ax))) for x, y in pts) * 2
+    length = math.hypot(bx - ax, by - ay) + lp
+    hgt = hp + max(abs(y - (ay + (by - ay) * (x - ax) / max(1, bx - ax))) for x, y in pts) * 2
     cx, cy = (ax + bx) / 2, (ay + by) / 2
     if flat:
         xs, ys = [x for x, _ in pts], [y for _, y in pts]
         cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-        length, hgt, ang = (max(xs) - min(xs)) * 1.41 + 150, (max(ys) - min(ys)) * 1.41 + 70, 0.0
+        length, hgt, ang = (max(xs) - min(xs)) * 1.41 + lp, (max(ys) - min(ys)) * 1.41 + fp, 0.0
         cx = min(cx, 932 - length / 2)
     return ('<div class="kring%s" style="left:calc(%.2f%% - %dpx);top:%dpx;width:%dpx;height:%dpx;'
             'transform:rotate(%.1fdeg)"></div>' % (cls, cx / 940 * 100, length / 2, cy - hgt / 2, length, hgt, ang))
@@ -2350,12 +2359,41 @@ CSS_EXTRA = """
 """
 
 
+# ---- --namae-dai / --tate: note 向け(ユーザー 2026-12-05「もう少し馬名大きく出来る？」「上下にしても良いよ」) ----
+# note では図が幅800px前後に縮むので、盤面の馬名・馬番・札と見出しを約2倍にする(--namae-dai)。
+# --tate は1角と4角の盤面を左右でなく上下に積み、鞍の幅を1000pxにする(縮めたときの縮み方が半分で済む)。
+# どちらも付けなければ HTML は前と1バイトも変わらない。
+DAI = False
+TATE = False
+DAI_G, DAI_CW, DAI_TS = 214, 21, 1.8   # 馬名の幅の目安(7字まで)・1字ぶん・札の倍率(既定 138・8・1)
+DAI_LN, DAI_PX, DAI_KN = 100, 86, 30   # 段の高さ・馬の絵の解像度・馬番の丸の径(既定 76・64・16)
+CSS_DAI = """.kf{height:58px}.kf img.uk{height:56px}
+.kc{font-size:28px}
+.kl{font-size:21px;gap:5px}
+.kn{width:30px;height:30px;font-size:18px;box-shadow:0 0 0 2px rgba(0,0,0,.55)}
+.kh .kana,.kh .klane,.kh .kbt,.kh .kko,.kh .knd,.kh .kik{font-size:15px !important;padding:1px 6px !important;margin-left:5px;line-height:1.3}
+.kdir{font-size:18px;margin-bottom:6px}
+.kin,.kout{font-size:14px;line-height:15px;letter-spacing:0}
+.klegend{font-size:20px;margin-top:10px}.klegend span{width:34px;height:18px}
+.nkk{font-size:20px}.nkt{font-size:46px}
+.nkr{display:block;font-size:24px;line-height:1.55;margin:8px 0;padding-left:236px;text-indent:-236px}
+.nkr .nkh{display:inline-block;text-indent:0;margin-right:20px}
+.nkl{font-size:19px;min-width:220px;padding:3px 10px;margin-right:16px;text-indent:0;vertical-align:1px;line-height:1.4}
+.race.kawa .rn{font-size:30px}.race.kawa .rd{font-size:18px}
+.race.kawa .flow{font-size:17px}.race.kawa .flow small{font-size:15px}.race.kawa .bar span{font-size:14px}
+.ktrend{font-size:16px}.race.kawa .kenkai p{font-size:18px}.kt{font-size:15px}.knote{font-size:14px}
+"""
+CSS_TATE = """.race.yon2{width:1000px}.kpair{flex-direction:column;gap:18px}
+"""
+
+
 # 内が下の盤面(507db35)の CSS。--uchi-ue のときは入れない(507db35 より前と同じ HTML になるように)
 CSS_KINV = ".ktrack.kinv{border-top:none;border-bottom:3px solid #ddd}.ktrack.kinv .kin{top:auto;bottom:2px}.ktrack.kinv .kout{bottom:auto;top:2px}\n"
 
 
 def _css_extra() -> str:
     nk = CSS_NANKAN if NANKAN else ""   # --nankan のときだけ末尾に足す
+    nk += (CSS_DAI if DAI else "") + (CSS_TATE if TATE else "")   # --namae-dai / --tate のときだけ、さらに末尾に足す
     if UCHI_UE:
         return CSS_EXTRA + nk
     i = CSS_EXTRA.index(".race.yon2{")   # 507db35 で入れた位置(.kin,.kout の次の行)に差し込む
@@ -2451,6 +2489,10 @@ def main() -> None:
     ap.add_argument("--zenso-mae", action="store_true",
                     help="前走の1角の相対位置が予想1角より0.2以上前の馬は、予想1角を前走1角との中間まで前に寄せ、4角も同じ量だけ前へ"
                          "(「前走前」の札。見出し・荒れ方・候補の判定にも寄せた値を使う。notes/live/jra_maede_kenkyu.md。既定はオフ)")
+    ap.add_argument("--namae-dai", action="store_true",
+                    help="盤面の馬名・馬番・札と見出しを約2倍にする(note で幅800px に縮めても読めるように。既定は今の大きさ)")
+    ap.add_argument("--tate", action="store_true",
+                    help="--yon の1角と4角の盤面を左右でなく上下に積み、鞍の幅を1000px にする(既定は左右)")
     ap.add_argument("--yon-note", action="store_true",
                     help="4コーナーの盤面の下に「前後＝位置モデルの4角の予想。内外＝…」の注記を出す(前の見せ方。既定は出さない)")
     ap.add_argument("--no-jiten", action="store_true",
@@ -2513,6 +2555,8 @@ def main() -> None:
     HOME_OLD = a.home_old
     NANKAN = a.nankan
     OBI = a.obi
+    global DAI, TATE
+    DAI, TATE = a.namae_dai, a.tate
     JITEN_OFF = a.no_jiten
     YON_ALL = a.yon.strip() == "all"
     YON.update(int(x) for x in a.yon.split(",") if x.strip().isdigit())
