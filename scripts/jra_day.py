@@ -34,6 +34,7 @@ kensho(翌日)
 
 共通
   --dry-run  何を呼ぶかだけ表示(ネットに出ない・ファイルを書かない)
+  --sokuhou-nokosu  jra_today.py に --sokuhou-nokosu を渡す(速報のまま入った鞍を取り直さない。前のとおり)
   --zenso-mae  jra_morning.py / jra_today.py に --zenso-mae を渡す(前走の1角が予想1角より0.2以上前の馬を前に寄せる。
              既定はオフ。オン/オフの比べは scripts/jra_maede_hikaku.py)
   JRA公式は3秒以上、競馬ブックは5秒以上あける(呼ぶスクリプトの中でもあけている)。
@@ -532,7 +533,7 @@ def tojitsu(a) -> None:
         if cd:
             extra += ["--baba-dirt", ",".join(f"{p}={v}" for p, v in cd.items())]
     rc, out = run([PY, str(S / "jra_today.py"), "--date", D, "--png"] + extra
-                  + (["--zenso-mae"] if a.zenso_mae else []), a.dry_run, jra=True)
+                  + (["--zenso-mae"] if a.zenso_mae else []) + (["--sokuhou-nokosu"] if a.sokuhou_nokosu else []), a.dry_run, jra=True)
     if "結果の取り込みに失敗" in out:
         print("  (結果の取り込みに失敗した。上のメッセージを見ること。取り込み済みの分で続ける)")
     _, out = run([PY, str(S / "jra_kekka_zu.py"), "--yoso", "--date", D, "--place", ",".join(places), "--hyo"], a.dry_run)
@@ -552,7 +553,8 @@ def tojitsu(a) -> None:
 def kensho(a) -> None:
     D, ymd = a.date, ymd_of(a.date)
     print(f"== 翌日の検証 {D} ==")
-    run([PY, str(S / "jra_today.py"), "--date", D] + (["--zenso-mae"] if a.zenso_mae else []), a.dry_run, jra=True)
+    run([PY, str(S / "jra_today.py"), "--date", D] + (["--zenso-mae"] if a.zenso_mae else [])
+        + (["--sokuhou-nokosu"] if a.sokuhou_nokosu else []), a.dry_run, jra=True)
     sb = read_jsonl(JRA / f"shutuba_{ymd}.jsonl")
     mo = morning_places(D)
     places = list(mo) or sorted({d["place"] for d in sb}) or ["<朝の場>"]
@@ -603,6 +605,7 @@ def main() -> None:
                     help="zenjitsu: 公式の馬場情報の中身が空の枠も数える(2026-12-05 より前の動き。空の枠があると直近の発表を使わず良に落ちる)")
     ap.add_argument("--no-kb", action="store_true", help="zenjitsu: 競馬ブックを取らない")
     ap.add_argument("--zenso-mae", action="store_true", help="展開図を --zenso-mae で作る(前走前の寄せ。既定はオフ)")
+    ap.add_argument("--sokuhou-nokosu", action="store_true", help="jra_today.py に --sokuhou-nokosu を渡す(速報のまま入った鞍を取り直さない。前のとおり)")
     ap.add_argument("--out", help="kensho: 下書きの行き先(既定 notes/live/YYYYMMDD_jra_kensho.md、既にあれば _shita.md)")
     a = ap.parse_args()
     try:

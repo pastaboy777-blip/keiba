@@ -14,9 +14,14 @@
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --base-noclass   # 時計の基準をクラスで分けない(config の base_noclass も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --base-class1    # 同じクラスの基準が1鞍でもそのまま使う(config の base_class1 も持ち越す)
     python3 scripts/jra_today.py --date 2026-11-30 --kekka-tsuki               # 結果を前のとおり月の一覧だけからたどる(日付が変わると前日分が取れない)
+    python3 scripts/jra_today.py --date 2026-12-05 --sokuhou-nokosu            # 速報のまま入った鞍を取り直さない(前のとおり)
     python3 scripts/jra_today.py --date 2026-11-29 --no-fetch --kako-old       # 「過去の回」を前のとおり名前の部分一致だけで拾う(config の kako_old も持ち越す)
 
 1) 結果ページ(今週の一覧＋月の一覧 → 開催日 → レース)から、その日の終わった鞍を data/jra/races.jsonl に足す(3秒間隔、済みは飛ばす)
+   取り込み済みでも、走った馬の上がり3F・通過順、または鞍のラップが空の「速報」の鞍は取り直し、同じ行を差し替える
+   (2026-12-05 中山11R が速報段階で入り、上がりが空のまま残った)。確定済みの鞍は触らない。
+   --sokuhou-nokosu で前のとおり取り込み済みは飛ばす。--no-fetch では取り直しの対象の鞍を表示するだけ
+   2周する鞍(中山の芝3600)の通過順の文字列は見出しが「1コーナー(2周目)」なので、それも拾う(--nishume-nashi で前のとおり拾わない)
    日付が変わったあとの前日分も今週の一覧から取れる。--kekka-tsuki で前のとおり月の一覧(pw01skl00)だけ
 2) data/jra/all_YYYYMMDD.jsonl = 出馬表(data/jra/shutuba_YYYYMMDD.jsonl。先頭) + 取り込み後の races.jsonl
    - 出馬表の行を先に置く: jra_tenkai_zu.py は同じ race_id の最初の行をその鞍として使うので、
@@ -81,10 +86,62 @@ def day_pages(f, ymd: str, month_only: bool = False) -> list[str]:
     return sorted(by_kai.values())
 
 
-def fetch_results(ymd: str, data: Path, month_only: bool = False) -> int:
-    have = {json.loads(l)["race_id"] for l in open(data) if l.strip()}
+def sokuhou(d: dict) -> list[str]:
+    """取り込み済みの鞍が JRA の速報段階のまま入っているか。欠けているものを返す(空なら確定)。
+
+    走った馬(タイムのある馬)のうち、上がり3F(agari)・通過順(corner_pos)が空の馬がいるか、ラップが空なら速報。
+    もともと入らないものは見ない: 障害はラップが無い。新潟の芝1000(直線)は通過順が無い。
+    鞍の通過順の文字列(corners)は見ない。中山の芝3600(2周)は確定後も空のまま(2023〜2025年も空)で、
+    見ると毎回取り直しになるため。"""
+    fin = [r for r in d.get("result") or [] if r.get("time")]
+    miss = []
+    if not d.get("lap") and d.get("surface") != "障":
+        miss.append("ラップ")
+    if any(r.get("agari") is None for r in fin):
+        miss.append("上がり")
+    chokusen = d.get("place") == "新潟" and d.get("surface") == "芝" and d.get("distance") == 1000
+    if not chokusen and any(not r.get("corner_pos") for r in fin):
+        miss.append("通過順")
+    return miss
+
+
+def sokuhou_of_day(data: Path, ymd: str) -> dict[str, list[str]]:
+    """races.jsonl のうち、その日の速報の鞍 {race_id: 欠けているもの}"""
+    out = {}
+    for l in open(data, encoding="utf-8"):
+        if not l.strip():
+            continue
+        d = json.loads(l)
+        if str(d.get("date", "")).replace("-", "") == ymd and sokuhou(d):
+            out[d["race_id"]] = sokuhou(d)
+    return out
+
+
+def replace_rows(data: Path, new: dict[str, dict]) -> None:
+    """races.jsonl の race_id が new にある行を、同じ位置のまま差し替える(一時ファイル→置き換え)"""
+    lines = data.read_text(encoding="utf-8").splitlines(keepends=True)
+    tmp = data.with_suffix(".jsonl.tmp")
+    with tmp.open("w", encoding="utf-8") as fo:
+        for l in lines:
+            if l.strip():
+                rid = json.loads(l)["race_id"]
+                if rid in new:
+                    l = json.dumps(new.pop(rid), ensure_ascii=False) + "\n"
+            fo.write(l)
+    tmp.replace(data)
+
+
+def fetch_results(ymd: str, data: Path, month_only: bool = False, sokuhou_nokosu: bool = False,
+                  nishume: bool = True) -> int:
+    """sokuhou_nokosu=True(--sokuhou-nokosu)は前のとおり、取り込み済みの鞍は速報のままでも取り直さない。
+    nishume=False(--nishume-nashi)は前のとおり、2周する鞍の「Nコーナー(2周目)」の通過順を拾わない。"""
+    soku = {} if sokuhou_nokosu else sokuhou_of_day(data, ymd)
+    have = {json.loads(l)["race_id"] for l in open(data) if l.strip()} - set(soku)
+    for rid, miss in sorted(soku.items()):
+        print(f"速報のまま入っている鞍 {rid}(空: {'・'.join(miss)}) → 取り直す", flush=True)
     f = H.Fetcher(3.0)
     new = 0
+    redo = {}
     days = day_pages(f, ymd, month_only)
     if not days:
         print(f"{ymd} の開催日ページが見つかりません(今週の一覧・月の一覧とも)", file=sys.stderr)
@@ -94,12 +151,27 @@ def fetch_results(ymd: str, data: Path, month_only: bool = False) -> int:
                 rid = race_id_of(c)
                 if not rid or c[-11:-3] != ymd or rid in have:
                     continue
-                d = parse_race(f.post(c), rid)
+                d = parse_race(f.post(c), rid, nishume)
                 if d and d["result"] and all(r.get("time") for r in d["result"][:3]) and d.get("lap"):
+                    if rid in soku:   # 速報の鞍: 欠けが減ったときだけ同じ行を差し替える(ファイルの末尾には足さない)
+                        miss = sokuhou(d)
+                        if len(miss) < len(soku[rid]):
+                            redo[rid] = d
+                            print("取り直し", d["place"], int(rid[-2:]), "R",
+                                  f"(まだ空: {'・'.join(miss)})" if miss else "(確定)", flush=True)
+                        else:
+                            print("取り直し", d["place"], int(rid[-2:]), "R",
+                                  f"まだ速報(空: {'・'.join(miss)})。次に回したときにまた取りに行く", flush=True)
+                        have.add(rid)
+                        continue
                     fo.write(json.dumps(d, ensure_ascii=False) + "\n")
                     have.add(rid)
                     new += 1
                     print("結果", d["place"], int(rid[-2:]), "R", flush=True)
+    if redo:
+        n = len(redo)
+        replace_rows(data, redo)
+        print(f"速報から取り直して差し替えた鞍 {n}")
     return new
 
 
@@ -124,15 +196,20 @@ def main():
     ap.add_argument("--base-noclass", action="store_true", help="時計の基準をクラスで分けない(jra_tenkai_zu.py --base-noclass)。朝の config の \"base_noclass\" は mark_args で持ち越す")
     ap.add_argument("--base-class1", action="store_true", help="同じクラスの基準の鞍が1鞍でもそのまま使う(jra_tenkai_zu.py --base-class1)。朝の config の \"base_class1\" は mark_args で持ち越す")
     ap.add_argument("--kekka-tsuki", action="store_true", help="結果を前のとおり月の一覧(pw01skl00)だけからたどる。日付が変わると前日分が取れないことがある")
-    ap.add_argument("--no-fetch", action="store_true", help="結果を取りに行かず、作り直しだけ")
+    ap.add_argument("--sokuhou-nokosu", action="store_true", help="前のとおり、取り込み済みの鞍は速報(上がり・通過順・ラップが空の馬がいる)のままでも取り直さない")
+    ap.add_argument("--nishume-nashi", action="store_true", help="前のとおり、2周する鞍(中山の芝3600など)の「Nコーナー(2周目)」の通過順の文字列を拾わない")
+    ap.add_argument("--no-fetch", action="store_true", help="結果を取りに行かず、作り直しだけ(取り直しの対象になる速報の鞍は表示する)")
     a = ap.parse_args()
     ymd = a.date.replace("-", "")
     jra = ROOT / "data" / "jra"
     data = jra / "races.jsonl"
     over_t, over_d = parse_baba(a.baba), parse_baba(a.baba_dirt)
+    if a.no_fetch and not a.sokuhou_nokosu:   # 乾式: 次に取りに行ったときに取り直す鞍を見せるだけ
+        for rid, miss in sorted(sokuhou_of_day(data, ymd).items()):
+            print(f"速報のまま入っている鞍 {rid}(空: {'・'.join(miss)}) → 次の取り込みで取り直す")
     if not a.no_fetch:
         try:
-            print(f"新しく取り込んだ鞍 {fetch_results(ymd, data, a.kekka_tsuki)}")
+            print(f"新しく取り込んだ鞍 {fetch_results(ymd, data, a.kekka_tsuki, a.sokuhou_nokosu, not a.nishume_nashi)}")
         except Exception as e:   # 取れなくても図の作り直しはする
             print(f"結果の取り込みに失敗: {e!r}", file=sys.stderr)
 

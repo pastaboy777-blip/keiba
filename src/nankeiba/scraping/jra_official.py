@@ -68,8 +68,11 @@ def is_jump(race_type: str | None, name: str | None = "", grade: str | None = ""
             or "J・G" in (grade or "") or "J.G" in (grade or ""))
 
 
-def parse_race(html: str, race_id: str) -> dict | None:
-    """結果ページ → dataset 形式の dict。着順表が無ければ None。"""
+def parse_race(html: str, race_id: str, nishume: bool = True) -> dict | None:
+    """結果ページ → dataset 形式の dict。着順表が無ければ None。
+
+    nishume=True: 2周する鞍(中山の芝3600など)の通過順の見出し「1コーナー(2周目)」も拾う(無印の見出しが無いときだけ)。
+    2026-12-05 中山11R(ステイヤーズS)で corners が確定後も空だった。nishume=False で前のとおり無印だけ。"""
     tb = re.search(r"<table[^>]*>(.*?)</table>", html, re.S)
     if not tb:
         return None
@@ -111,6 +114,8 @@ def parse_race(html: str, race_id: str) -> dict | None:
     corners = {}
     for k in "1234":
         m = re.search(r"%sコーナー\s*</th>\s*<td[^>]*>(.*?)</td>" % k, html, re.S)
+        if not m and nishume:
+            m = re.search(r"%sコーナー\(2周目\)\s*</th>\s*<td[^>]*>(.*?)</td>" % k, html, re.S)
         if m:
             corners[k] = _txt(m.group(1)).replace(" ", "")
     payouts: dict[str, dict[str, int]] = {}
