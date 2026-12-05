@@ -1756,7 +1756,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
                 first_corner_name(globals().get("_CUR_PLACE"), globals().get("_CUR_SURF"), globals().get("_CUR_DIST")))
                + ("　← 左が前（スタンドから見た向き）" if flip else "　右が前（スタンドから見た向き） →"), turf, " kflip" if flip else "",
                " kinv" if inv else "",
-               max(1, len(lanes)) * LN + 24 + pad,
+               max(1, len(lanes)) * LN + 24 + pad + (22 if DAI else 0),   # --namae-dai: 最後の段で札が折り返しても盤面に収める
                (nk_bands(cells, rows, flip, W, yon, max(1, len(lanes)), LN) if (NANKAN and OBI) else "") + ring + "\n".join(hh), legend))
 
 
