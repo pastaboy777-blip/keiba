@@ -684,6 +684,15 @@ def ncor(ven, dist, tsuka=None):
     return None
 
 JK = _load('jk_soto.json')
+
+
+def _nosp(s):
+    """騎手名の空白（全角も）を落とす。照合の鍵だけに使う（ルール105）。
+    jk_soto.json は結果頁のまま「所 蛍」、出馬表は「所蛍」なので、両側を落として引く。"""
+    return re.sub(r'\s+', '', s or '')
+
+
+JKK = {_nosp(k): v for k, v in JK.items()}
 SOTO = _load('soto.json')
 CSS = open(os.path.join(HERE, 'tenkai_zu.css')).read()
 TAG_OLD = False          # --tag-old
@@ -706,7 +715,7 @@ TAG_CSS = """
 
 def jk_rate(name):
     n = re.sub(r'^[△▲◇☆★◎]+', '', (name or '').strip())
-    a = JK.get(n)
+    a = JKK.get(_nosp(n))
     return n, (a[1] / a[0] if (a and a[0] >= JK_MIN) else None)
 
 
@@ -1486,6 +1495,7 @@ def main():
     if JK_NINHI:
         try:
             JKN = json.load(open(os.path.join(HERE, 'jk_ninhi_ooi.json')))
+            JKN = {_nosp(k): v for k, v in JKN.items()}   # 空白を落として引く（ルール105）
         except Exception:
             JKN = {}
     ANA_NIN = int(g('--ana-nin', '6'))
@@ -1742,7 +1752,7 @@ def main():
             # ★ 2026-11-28、`--no-pct`（人に見せる版）でも出さない。人気比は数字で、
             #   ルール47「秘密にしないと」で騎手の札（内◯%）を消したのと同じ扱い。
             if JK_NINHI and not plain and not nopct and ven == '大井':
-                jv = JKN.get(r.get('jk') or '')
+                jv = JKN.get(_nosp(r.get('jk')))
                 if jv and jv[1] is not None and abs(jv[1]) >= 2.0:
                     so += ('<span class="jknp">%s 人気以上 +%.1f</span>' if jv[1] > 0 else
                            '<span class="jknm">%s 人気以下 %.1f</span>') % (html.escape(r['jk']), jv[1])

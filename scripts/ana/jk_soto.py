@@ -48,7 +48,7 @@
 
   **食い違ったら枠を優先し、騎手で寄せる。**
 """
-import sys, os, json, glob
+import sys, os, json, glob, re
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "jk_soto.json")
@@ -92,7 +92,8 @@ def load():
 
 def rate(name):
     """騎手名（部分一致可）→ (内率, 併走回数)。母数が MIN 未満なら率は返さない。"""
-    J = load()
+    J = {re.sub(r"\s+", "", k): v for k, v in load().items()}   # 空白を落として引く（ルール105）
+    name = re.sub(r"\s+", "", name or "")
     a = J.get(name)
     if not a:
         hit = [v for k, v in J.items() if name and name in k]
@@ -122,9 +123,9 @@ def main():
         return
     if not a:
         print(__doc__); return
-    q = a[0]
+    q = re.sub(r"\s+", "", a[0])
     for k, v in sorted(J.items()):
-        if q in k:
+        if q in re.sub(r"\s+", "", k):
             r = "%5.1f%%" % (100 * v[1] / v[0]) if v[0] >= MIN else "母数不足"
             print("  %-8s %4d回中 内%4d  %s" % (k, v[0], v[1], r))
 

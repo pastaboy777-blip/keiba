@@ -41,11 +41,13 @@ BAND_OK = {"s": (0, 1), "h": (1, 2), "m": (0, 1)}
 WID, LANE, PAD, GAP = 900, 78, 58, 112
 JK = json.load(open(os.path.join(HERE, "jk_soto.json"))) \
     if os.path.exists(os.path.join(HERE, "jk_soto.json")) else {}
+# 空白（全角も）を落とした鍵で引く。jk_soto.json は「所 蛍」、出馬表は「所蛍」（ルール105）
+JKK = {re.sub(r"\s+", "", k): v for k, v in JK.items()}
 
 
 def jk_rate(name):
     n = re.sub(r"^[△▲◇☆★◎]+", "", (name or "").strip())
-    a = JK.get(n)
+    a = JKK.get(re.sub(r"\s+", "", n))
     if a and a[0] >= JK_MIN:
         return n, a[1] / a[0]
     return n, None
