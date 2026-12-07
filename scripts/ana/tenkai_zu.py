@@ -887,11 +887,25 @@ KYORI = True
 WAKU1 = True
 
 
+# ★ 2026-12-07、場ごとの式（CLAUDE.md ルール107・ルール82）。いまは船橋のスタートの図だけ。
+#   船橋3年分 1,076鞍（2025/06〜・馬番順でリークなし・`ev_ven.py --ven 船橋`）で測った。
+#   smx … スタートの図の位置を「最初の角 smx ＋ 4角 (1−smx)」にする（両方の過去走がある馬だけ）
+#   k1  … スタートの図で人気の目安へ寄せる重み k/(本数+k) の k（大井は1.5のまま）
+#   直線の図・人気の目安・距離・枠・ペースの帯は、船橋でもいまの値を超えるものが無かったので変えていない。
+#   `--funa-old` でこの表を使わない（＝直す前とバイト単位で同じ）。大井・川崎・浦和は表に無いので変わらない。
+VEN_START = {'船橋': dict(smx=0.8, k1=1.0)}
+VEN_OLD = False
+
+
+def _vs(ven):
+    return None if (VEN_OLD or OLD_C4) else VEN_START.get(ven)
+
+
 def _prior(nin):
     return 0.22 + 0.044 * (min(int(nin), 12) - 1)
 
 
-def _mix(p, p1, nin, choku, n=None, dd=None, waku=None):
+def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None):
     if not NINMIX or p is None:
         return p
     if choku and p1 is not None:
@@ -903,10 +917,20 @@ def _mix(p, p1, nin, choku, n=None, dd=None, waku=None):
         p += 0.06 * (waku - 4.5) / 7.0
     if nin:
         if SHRINK and n:
-            w = SHRINK_K[choku] / (n + SHRINK_K[choku])
+            kk = SHRINK_K[choku] if k is None else k
+            w = kk / (n + kk)
         else:
             w = 0.2 if choku else 0.15
         p = (1 - w) * p + w * _prior(nin)
+    return p
+
+
+def _start_p(c1, c4, ven):
+    """スタートの図の過去走の位置。船橋は最初の角0.8＋4角0.2（ルール107。VEN_START）。"""
+    p = pos_of(c1) if c1 else pos_of(c4)
+    vs = _vs(ven)
+    if vs and c1 and c4 and NINMIX:
+        p = vs['smx'] * p + (1 - vs['smx']) * pos_of(c4)
     return p
 
 
@@ -977,8 +1001,9 @@ def row_of(h, dist, od, ven=None):
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
                      else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
                                (o.get('nin') or h.get('nin')), True, len(c4) or len(c1), dd) if CHOKU
-                     else _mix(pos_of(c1) if c1 else pos_of(c4), None,
-                               (o.get('nin') or h.get('nin')), False, len(c1) or len(c4), dd, waku)),
+                     else _mix(_start_p(c1, c4, ven), None,
+                               (o.get('nin') or h.get('nin')), False, len(c1) or len(c4), dd, waku,
+                               (_vs(ven) or {}).get('k1'))),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
                 pos_c1=(pos_of(c1) if c1 else (pos_of(c4) if c4 else None)),
@@ -1461,7 +1486,7 @@ def main():
     global CYO_KOTO
     global TAG_OLD
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1486,6 +1511,7 @@ def main():
     PACE_OLD = '--pace-old' in a      # ルール97 の前（ルール93 の ±0.3）に戻す
     SENTOKEN = '--no-sentoken' not in a   # ルール93 ② 先頭圏の頭数
     WAKU1 = '--no-waku1' not in a     # ルール92 ② スタートの図の枠
+    VEN_OLD = '--funa-old' in a       # ルール107 場ごとの式（船橋のスタートの図）を使わない
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
