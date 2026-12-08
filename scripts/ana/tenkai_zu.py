@@ -897,6 +897,42 @@ VEN_START = {'船橋': dict(smx=0.8, k1=1.0)}
 VEN_OLD = False
 
 
+# ★ 2026-12-08、大敗した過去走の重みを下げる（CLAUDE.md ルール109・ルール82）。**大井のスタートの図だけ。**
+#   着順の相対（(着−1)/(頭数−1)）が q 以上だった走（＝下位4割で負けた走）の直近重みに a を掛ける。
+#   大井3年分 1,694鞍（2025/06〜・リークなし・`scratchpad` の ev と同じ式）で、スタートの図が
+#   両半分×人気あり/なしの4通りとも ずれが小さく、先頭の的中が下がらなかった。
+#   船橋はずれは4通りとも小さくなったが、後半・人気なしで先頭の的中が下がった（−1.2pt）ので入れていない。
+#   直線の図は大井・船橋とも後半・人気なしでずれが悪くなったので入れていない。
+#   `--kinsei-old` でこの表を使わない（＝直す前とバイト単位で同じ）。
+VEN_KINSEI = {'大井': dict(q=0.6, a=0.7)}
+KINSEI_OLD = False
+
+
+def _kw(ven):
+    """大敗した走の重みの関数（ルール109）。使わない場・口では None。"""
+    vk = None if (KINSEI_OLD or OLD_C4 or POS_MEDIAN or not NINMIX) else VEN_KINSEI.get(ven)
+    if not vk:
+        return None
+
+    def f(p):
+        try:
+            c, n = int(p.get('chaku')), int(p.get('n'))
+        except (TypeError, ValueError):
+            return 1.0
+        if n < 2 or c < 1:
+            return 1.0
+        return vk['a'] if (c - 1) / (n - 1) >= vk['q'] else 1.0
+    return f
+
+
+def _wmean_w(xs, ws0):
+    """直近重みづけ（5,4,3,2,1）に走ごとの重み ws0 を掛けた平均。"""
+    if not xs:
+        return None
+    ws = [(len(xs) - i) * w for i, w in enumerate(ws0)]
+    return sum(x * w for x, w in zip(xs, ws)) / sum(ws)
+
+
 def _vs(ven):
     return None if (VEN_OLD or OLD_C4) else VEN_START.get(ven)
 
@@ -925,12 +961,15 @@ def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None):
     return p
 
 
-def _start_p(c1, c4, ven):
-    """スタートの図の過去走の位置。船橋は最初の角0.8＋4角0.2（ルール107。VEN_START）。"""
-    p = pos_of(c1) if c1 else pos_of(c4)
+def _start_p(c1, c4, ven, c1w=None, c4w=None):
+    """スタートの図の過去走の位置。船橋は最初の角0.8＋4角0.2（ルール107。VEN_START）。
+    c1w / c4w は走ごとの重み（ルール109。大井だけ。None なら直近重みづけのまま）。"""
+    g1 = (lambda: _wmean_w(c1, c1w)) if c1w is not None else (lambda: pos_of(c1))
+    g4 = (lambda: _wmean_w(c4, c4w)) if c4w is not None else (lambda: pos_of(c4))
+    p = g1() if c1 else g4()
     vs = _vs(ven)
     if vs and c1 and c4 and NINMIX:
-        p = vs['smx'] * p + (1 - vs['smx']) * pos_of(c4)
+        p = vs['smx'] * p + (1 - vs['smx']) * g4()
     return p
 
 
@@ -953,6 +992,10 @@ def row_of(h, dist, od, ven=None):
     c1 = [x for x in c1 if x is not None]
     c4 = [rel(p, 'c4') for p in P]
     c4 = [x for x in c4 if x is not None]
+    # ★ ルール109 大敗した走の重み（大井のスタートの図だけ）。c1 / c4 と同じ順に並べる
+    kw = _kw(ven)
+    c1w = [kw(p) for p in Pm if rel(p, 'c1') is not None] if kw else None
+    c4w = [kw(p) for p in P if rel(p, 'c4') is not None] if kw else None
     per = []
     for p in Pm:
         a, b = rel(p, 'c1'), rel(p, 'c4')
@@ -1001,7 +1044,7 @@ def row_of(h, dist, od, ven=None):
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
                      else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
                                (o.get('nin') or h.get('nin')), True, len(c4) or len(c1), dd) if CHOKU
-                     else _mix(_start_p(c1, c4, ven), None,
+                     else _mix(_start_p(c1, c4, ven, c1w, c4w), None,
                                (o.get('nin') or h.get('nin')), False, len(c1) or len(c4), dd, waku,
                                (_vs(ven) or {}).get('k1'))),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
@@ -1486,7 +1529,7 @@ def main():
     global CYO_KOTO
     global TAG_OLD
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD, KINSEI_OLD
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1512,6 +1555,7 @@ def main():
     SENTOKEN = '--no-sentoken' not in a   # ルール93 ② 先頭圏の頭数
     WAKU1 = '--no-waku1' not in a     # ルール92 ② スタートの図の枠
     VEN_OLD = '--funa-old' in a       # ルール107 場ごとの式（船橋のスタートの図）を使わない
+    KINSEI_OLD = '--kinsei-old' in a  # ルール109 大敗した走の重み（大井のスタートの図）を使わない
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
