@@ -166,6 +166,7 @@ def secs(s):
         return None
 
 
+SCR = re.compile(r"\s(?:-|中止|除外|取消)\s+\d\s+\d{1,2}\s+[ァ-ヶー]{2,}\s+[牡牝セ騸扇]\d")
 ROW = re.compile(r"(?=(?<!\d)\d{1,2}\s+\d\s+\d{1,2}\s+[ァ-ヶー]{2,}\s+[牡牝セ騸扇]\d)")
 ZEN = str.maketrans("１２３４", "1234")          # 角の札「１周３角」の数字
 
@@ -240,12 +241,19 @@ def pos_of(seq, ub):
     return None
 
 
+NK_DAYS = int(os.environ.get("HARVEST_NK_DAYS", "2"))   # _nk_bad が取り直す日数（今日を含む）
+
+
 def _nk_bad(v, label):
     """★ 2026-12-02、発走直後に取ると結果頁の人気欄がまだ埋まっておらず、nk に別の数字が入る
       （12/2 2R は ⑦⑪③ が全部「2」になっていた。確定後に取り直すと 3・4・2）。
       **その日のラベルの鞍だけ**、最後の行以外の nk に重なりがあれば取り直す。
       過去の日のファイル（harvest/ など）は今までどおり飛ばすので1件も変わらない。"""
-    if time.strftime("%Y%m%d", time.gmtime(time.time() + 9 * 3600)) not in label:   # 日本時間の今日
+    # ★ 2026-12-08。日付が変わってから（12/9 0時台）12/8 船橋を取ったら、ここが効かずに素通りした。
+    #   **日本時間の今日から NK_DAYS 日ぶん**（既定2＝今日と昨日）のラベルだけ見る。それより古い日は今までどおり飛ばす。
+    now = time.time() + 9 * 3600
+    days = {time.strftime("%Y%m%d", time.gmtime(now - 86400 * d)) for d in range(NK_DAYS)}
+    if not any(d in label for d in days):
         return False
     ns = [x.get("nk") for x in v.get("rows", [])[:-1]]
     return bool(ns) and len(set(ns)) != len(ns)
@@ -284,6 +292,12 @@ def do_res(base, label):
             #   払戻の最後の「◯番人気」を拾っていた。**■ で切る**。ほかの行は1文字も変わらない。
             #   （大井3年分で、最後の行以外の nk は単勝人気そのものだった。ooi_keikou.fix_nin 参照）
             p = p.split("■")[0]
+            # ★ 2026-12-08。除外・取消の馬の行は「- 6 7 スプリングネージュ 牝8 … - 除外 - 阿井正 -」と
+            #   着順が「-」で始まるので ROW で切れず、**直前の行（最後に入線した馬）にくっつく**。
+            #   nk は行の最後の数字なので、その馬の性齢（牝8 の 8）や馬番を拾っていた
+            #   （12/8 船橋 3R⑩ 8→5・4R⑨ 2→6・9R⑨ 4→10）。**その行の頭で切る**。
+            #   除外・取消の無い鞍は1文字も変わらない。
+            p = SCR.split(p)[0]
             m = re.match(r"(\d{1,2})\s+(\d)\s+(\d{1,2})\s+([ァ-ヶー]{2,})\s", p)
             if not m:
                 continue
