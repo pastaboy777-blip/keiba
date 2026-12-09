@@ -26,6 +26,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 PAY = sys.argv[1]
 MAP = sys.argv[sys.argv.index('--map') + 1] if '--map' in sys.argv else None
 GBY = sys.argv[sys.argv.index('--by') + 1] if '--by' in sys.argv else 'bms'
+SRC = (sys.argv[sys.argv.index('--src') + 1] if '--src' in sys.argv
+       else 'data/samples/nankan_20*-*.jsonl')   # 高知なら kochi_20*-*.jsonl
 BA = sys.argv[sys.argv.index('--ba') + 1] if '--ba' in sys.argv else None
 BABA = (sys.argv[sys.argv.index('--baba') + 1] if '--baba' in sys.argv
         else '不,重').split(',')
@@ -64,7 +66,7 @@ def build():
         P[d['rid']] = d
     _, father = load_map()
     out = []
-    for f in sorted(glob.glob('data/samples/nankan_20*-*.jsonl')):
+    for f in sorted(glob.glob(SRC)):
         for l in open(f, encoding='utf-8'):
             r = json.loads(l)
             if r.get('baba') not in BABA:
