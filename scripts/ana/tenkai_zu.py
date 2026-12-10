@@ -50,6 +50,9 @@
 ★ 2026-12-03（CLAUDE.md ルール97）帯の決め方を z = (推定−水準) − 0.18×min(先頭圏,4)、
   H: z<−0.30 ／ S: z>+0.20 に変えた。**`--baba` が無くても全馬場の水準で出す**（帯に「馬場未発表・全馬場の水準」）。
   推定が無い鞍は M。`--pace-old` でルール93の形に戻る（バイト単位で同じ）。
+★ 2026-12-10（CLAUDE.md ルール114）大井だけ2つ。スタートの図は地点の違う過去走の最初の角も重み0.4で混ぜる
+  （`--other-old` で止まる）、直線の図は過去走の流れ（前3F−水準）×0.04 を足す（`--pz-old` で止まる）。
+  2つ付けると直す前とバイト単位で同じ。船橋・川崎・浦和は変わらない。
 
 ★ 2026-11-15、ユーザーの指示（見本のJRAの展開図と見比べて「いろいろ検証して」
   「足りないところ学んで」）で3つ入れた。中身はそれぞれ shima / pnum / baba_tag の★★。
@@ -908,6 +911,115 @@ VEN_KINSEI = {'大井': dict(q=0.6, a=0.7)}
 KINSEI_OLD = False
 
 
+# ★ 2026-12-10、場ごとの式をもう2つ（CLAUDE.md ルール114・ルール82）。どちらも**大井だけ**。
+#   大井3年分 1,694鞍（2025/06〜・馬番順でリークなし・`ev_seido.py --ven 大井`）で、
+#   前半／後半 × 人気あり／なし の4通りとも ずれが小さく、先頭の的中が下がらなかった。
+#   ① VEN_OTHER（スタートの図）… 今日と**地点の違う**過去走の最初の角も、重み w で混ぜる。
+#      同じ地点の走が1本も無い馬は今までどおり4角で代用（札「4角で代用」の意味を変えない）。
+#      `--pos-mazeru`（地点を全部混ぜる＝A版・ルール59）とは別物で、そろえた版（B版）に少しだけ足す形。
+#      `--other-old` で止まる。
+#   ② VEN_PZ（直線の図）… 過去走の**その鞍の流れ**（前3F − 水準の前3F。プラスが遅い流れ）の
+#      直近重みづけ平均 × b を足す。遅い流れで前にいた走の4角を少し割り引き、速い流れで前にいた走を前へ。
+#      その鞍の前3Fは harvest（大井3年分・船橋3年分・2026年の南関4場）から日付・場・距離・馬名で引く。
+#      引けない走（南関以外・取っていない日）は数えない。`--pz-old` で止まる。
+#   船橋は ①②とも4通りのどこかで先頭の的中が下がったので入れていない。
+VEN_OTHER = {'大井': 0.4}
+VEN_PZ = {'大井': 0.04}
+OTHER_OLD = False
+PZ_OLD = False
+_HV = {}            # (場, YYYYMMDD) → [(距離, 馬名の集合, 前3F, 馬場)]
+_HDIR = {'大井': [('harvest_ooi3y', 'ooi', 8), ('harvest', 'ooi', 4)],
+         '船橋': [('harvest_funa3y', 'funa', 8), ('harvest', 'fun', 4)],
+         '川崎': [('harvest', 'kaw', 4)], '浦和': [('harvest', 'ura', 4)]}
+
+
+def _hv_day(ven, ymd):
+    k = (ven, ymd)
+    if k in _HV:
+        return _HV[k]
+    out = []
+    for d, pf, nd in _HDIR.get(ven, []):
+        if nd == 4 and not ymd.startswith('2026'):
+            continue
+        f = os.path.join(HERE, d, '%s%s_res.json' % (pf, ymd[-nd:]))
+        if not os.path.exists(f):
+            continue
+        try:
+            D = json.load(open(f))
+        except Exception:
+            continue
+        for v in D.values():
+            L = v.get('lap') or []
+            full = L[1:] if L and L[0] < 10 else L
+            f3 = round(sum(full[:3]), 1) if len(full) >= 4 else None
+            out.append((v.get('dist'), {r.get('name') for r in v.get('rows') or []}, f3, v.get('baba')))
+        break
+    _HV[k] = out
+    return out
+
+
+_TOKI = None
+
+
+def _lvl(ven, dist, baba):
+    """ev_ven.lvl と同じ（馬場別が MIN_BABA 鞍以上ならそれ、無ければ全馬場）。"""
+    global _TOKI
+    if _TOKI is None:
+        try:
+            _TOKI = json.load(open(T.TOKI))
+        except Exception:
+            _TOKI = {}
+    if baba:
+        c = _TOKI.get('%s|%d|%s' % (ven, dist, baba))
+        if c and c['n'] >= T.MIN_BABA:
+            return c['f3']
+    c = _TOKI.get('%s|%d' % (ven, dist))
+    return c['f3'] if c else None
+
+
+def _pz(p, name):
+    """過去走1本の流れ（前3F − 水準の前3F）。引けなければ None。"""
+    try:
+        y, m, d = str(p.get('date') or '').split('.')
+        ymd = '20%s%s%s' % (y, m, d)
+        dist = int(p.get('dist'))
+    except (ValueError, TypeError):
+        return None
+    ven = p.get('venue')
+    for dd, names, f3, baba in _hv_day(ven, ymd):
+        if dd == dist and name in names:
+            if f3 is None or not baba:
+                return None
+            lv = _lvl(ven, dist, baba)
+            return (f3 - lv) if lv is not None else None
+    return None
+
+
+def _pz_adj(h, P, ven):
+    """直線の図に足す量（VEN_PZ）。4角が取れた走のうち、流れが引けた走の直近重みづけ平均 × b。"""
+    b = None if (PZ_OLD or OLD_C4 or POS_MEDIAN or not NINMIX) else VEN_PZ.get(ven)
+    if not b:
+        return 0.0
+    zs = [_pz(p, h.get('name')) for p in P if rel(p, 'c4') is not None]
+    zs = [z for z in zs if z is not None]
+    return b * wmean(zs) if zs else 0.0
+
+
+def _other_c1(P, NT, ven, kw):
+    """スタートの図の最初の角を、地点の違う走も重み w で混ぜて出す（VEN_OTHER）。使わないときは None。"""
+    w = None if (OTHER_OLD or OLD_C4 or POS_MEDIAN or not NINMIX or not NT) else VEN_OTHER.get(ven)
+    if w is None:
+        return None
+    rr = [p for p in P if rel(p, 'c1') is not None]
+    if not any(ncor(p.get('venue'), p.get('dist'), p.get('tsuka')) == NT for p in rr):
+        return None                      # 同じ地点の走が無い馬は4角で代用のまま
+    if all(ncor(p.get('venue'), p.get('dist'), p.get('tsuka')) == NT for p in rr):
+        return None                      # 地点の違う走が無ければ今までと同じ
+    ws = [(1.0 if ncor(p.get('venue'), p.get('dist'), p.get('tsuka')) == NT else w) * (kw(p) if kw else 1.0)
+          for p in rr]
+    return _wmean_w([rel(p, 'c1') for p in rr], ws), len(rr)
+
+
 def _kw(ven):
     """大敗した走の重みの関数（ルール109）。使わない場・口では None。"""
     vk = None if (KINSEI_OLD or OLD_C4 or POS_MEDIAN or not NINMIX) else VEN_KINSEI.get(ven)
@@ -941,11 +1053,13 @@ def _prior(nin):
     return 0.22 + 0.044 * (min(int(nin), 12) - 1)
 
 
-def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None):
+def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None, adj=0.0):
     if not NINMIX or p is None:
         return p
     if choku and p1 is not None:
         p = 0.7 * p + 0.3 * p1
+    if adj:                          # ルール114 ② 過去走の流れ（大井の直線の図だけ）
+        p += adj
     # ★ ルール92。人気へ寄せる前に足す（上の KYORI / WAKU1 の★）
     if KYORI and dd is not None:
         p += -0.05 * dd / 400.0
@@ -961,12 +1075,14 @@ def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None):
     return p
 
 
-def _start_p(c1, c4, ven, c1w=None, c4w=None):
+def _start_p(c1, c4, ven, c1w=None, c4w=None, oc=None):
     """スタートの図の過去走の位置。船橋は最初の角0.8＋4角0.2（ルール107。VEN_START）。
     c1w / c4w は走ごとの重み（ルール109。大井だけ。None なら直近重みづけのまま）。"""
     g1 = (lambda: _wmean_w(c1, c1w)) if c1w is not None else (lambda: pos_of(c1))
     g4 = (lambda: _wmean_w(c4, c4w)) if c4w is not None else (lambda: pos_of(c4))
     p = g1() if c1 else g4()
+    if oc is not None:               # ルール114 ① 地点の違う走も混ぜた最初の角（大井）
+        p = oc
     vs = _vs(ven)
     if vs and c1 and c4 and NINMIX:
         p = vs['smx'] * p + (1 - vs['smx']) * g4()
@@ -996,6 +1112,10 @@ def row_of(h, dist, od, ven=None):
     kw = _kw(ven)
     c1w = [kw(p) for p in Pm if rel(p, 'c1') is not None] if kw else None
     c4w = [kw(p) for p in P if rel(p, 'c4') is not None] if kw else None
+    # ★ ルール114 ① 地点の違う走も重み w で混ぜた最初の角（大井のスタートの図だけ）
+    oc = _other_c1(P, NT, ven, kw) if not CHOKU else None
+    # ★ ルール114 ② 過去走の流れ（大井の直線の図だけ）
+    pza = _pz_adj(h, P, ven) if CHOKU else 0.0
     per = []
     for p in Pm:
         a, b = rel(p, 'c1'), rel(p, 'c4')
@@ -1043,9 +1163,9 @@ def row_of(h, dist, od, ven=None):
                 #   OLD_C4 を先に見ているので `--c4` / `--old` の経路は1バイトも変わらない。
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
                      else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
-                               (o.get('nin') or h.get('nin')), True, len(c4) or len(c1), dd) if CHOKU
-                     else _mix(_start_p(c1, c4, ven, c1w, c4w), None,
-                               (o.get('nin') or h.get('nin')), False, len(c1) or len(c4), dd, waku,
+                               (o.get('nin') or h.get('nin')), True, len(c4) or len(c1), dd, adj=pza) if CHOKU
+                     else _mix(_start_p(c1, c4, ven, c1w, c4w, oc[0] if oc else None), None,
+                               (o.get('nin') or h.get('nin')), False, (oc[1] if oc else (len(c1) or len(c4))), dd, waku,
                                (_vs(ven) or {}).get('k1'))),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
@@ -1529,7 +1649,7 @@ def main():
     global CYO_KOTO
     global TAG_OLD
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD, KINSEI_OLD
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD, KINSEI_OLD, OTHER_OLD, PZ_OLD
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1556,6 +1676,8 @@ def main():
     WAKU1 = '--no-waku1' not in a     # ルール92 ② スタートの図の枠
     VEN_OLD = '--funa-old' in a       # ルール107 場ごとの式（船橋のスタートの図）を使わない
     KINSEI_OLD = '--kinsei-old' in a  # ルール109 大敗した走の重み（大井のスタートの図）を使わない
+    OTHER_OLD = '--other-old' in a    # ルール114 ① 地点の違う走を混ぜる（大井のスタートの図）を使わない
+    PZ_OLD = '--pz-old' in a          # ルール114 ② 過去走の流れ（大井の直線の図）を使わない
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
