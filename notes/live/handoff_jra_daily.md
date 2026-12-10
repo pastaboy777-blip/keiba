@@ -1,3 +1,12 @@
+# ★ 新しい環境では最初に `bash scripts/data_restore.sh` を回す（2026-12-11）
+
+`data/`（races.jsonl・出馬表・図）は git の作業ブランチに入れていない。控えはデータ専用ブランチ `claude/keiba-data-jra`（orphan）に gzip で置く。
+- 戻す: `bash scripts/data_restore.sh`（`jra/races.jsonl.gz` → `data/jra/races.jsonl`）
+- 取り込み・図作りのあと控えを更新: `bash scripts/data_backup.sh`（既定は data/jra/ だけ。data/kb/ は控えない）。
+  リポジトリが public のあいだは止まる（収集データが公開されるため。置くと決めたときだけ `DATA_BACKUP_PUBLIC_OK=1`）
+- 控えが無い・古いときに出走馬の分だけ取り直す: `python3 scripts/jra_shusso_harvest.py --date D [--date D2] --kako 重賞名`
+  （近10走＋730日以内の中央の走。地方・海外は取れない。止めても続きから）
+
 # 中央 毎日の流れ（2026-11-30 本体に取り込み）
 
 スクラッチパッドで回していた手順（pick.py・dump.py・nerai_png.py・yoso.py・tab.py・shot4.js・zu_maru.py）を本体の道具に移した。
