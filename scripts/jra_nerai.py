@@ -378,7 +378,9 @@ def prep_data(src: Path, date: str, keep_today: bool) -> str:
     with os.fdopen(fd, "w", encoding="utf-8") as fo, src.open(encoding="utf-8") as fi:
         for line in fi:
             m = re.search(r'"date":\s*"(\d{4}-\d{2}-\d{2})"', line[:400])
-            if m and m.group(1) >= date and '"source": "jra.go.jp shutuba"' not in line:
+            # 出馬表の行(JRA公式の jra_shutuba.py / 競馬ブックの kb_jra_harvest.py)は残す
+            if m and m.group(1) >= date and '"source": "jra.go.jp shutuba"' not in line \
+                    and '"source": "keibabook shutuba"' not in line:
                 continue
             fo.write(line)
     return tmp

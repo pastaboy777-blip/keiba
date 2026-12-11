@@ -449,20 +449,25 @@ def parse_seiseki(h: str, base: dict) -> dict | None:
         if off is None:
             continue
 
+        kin = I["kin"] if I["kin"] is not None else 10 ** 6
+        extra = 1 if len(c) == len(head) + 1 else 0   # 本文行には重量の直後に見出しに無いセル(減量印)が1つ入る(kb.seiseki と同じ)
+
         def g(k):
             j = I[k]
             if j is None:
                 return ""
             j += off if j >= I["name"] else 0
+            j += extra if j > kin + off else 0
             return c[j] if 0 <= j < len(c) else ""
         ck = g("chaku")
-        pas = [int(x) for x in re.findall(r"\d+", g("pas"))]
+        pas = [int(CIR.get(x, x)) for x in g("pas").split() if (x.isdigit() or x in CIR)]
         w = re.match(r"(\d{3})", g("w") or "")
         dwm = re.search(r"([+\-]?\d+)", g("dw") or "")
         res.append({"finish_pos": int(ck) if ck.isdigit() else None, "waku": int(g("waku")) if g("waku").isdigit() else None,
                     "umaban": int(g("ub")) if g("ub").isdigit() else None, "horse_id": m.group(1),
                     "horse_name": real, "sex_age": g("sex") or None, "kinryo": fnum(g("kin")),
-                    "jockey": re.sub(r"[\s▲△☆◇★]", "", nfkc(g("jk"))) or None, "trainer": g("stable") or None,
+                    "jockey": re.sub(r"[\s▲△☆◇★]", "", nfkc(g("jk"))) or None,
+                    "trainer": re.sub(r"^[美栗地外]\s+", "", g("stable")) or None,
                     "time": tsec(g("time")), "margin": g("sa"), "corner_pos": pas, "agari": fnum(g("agari")),
                     "popularity": int(g("nin")) if g("nin").isdigit() else None,
                     "weight": int(w.group(1)) if w else None,
