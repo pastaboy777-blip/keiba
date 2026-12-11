@@ -86,14 +86,19 @@ def fetch(path: str, cache: Path, force: bool = False, offline: bool = False, lo
     w = WAIT - (time.time() - last)
     if w > 0:
         time.sleep(w)
-    r = subprocess.run(["curl", "-sS", "--max-time", "40", "-K", str(CONF),
-                        "-w", "\n__HTTP__%{http_code}", BASE + path], capture_output=True)
-    LAST.write_text(str(time.time()))
-    NREQ[0] += 1
-    body = r.stdout.decode("utf-8", "replace")
-    m = re.search(r"\n__HTTP__(\d+)$", body)
-    code = m.group(1) if m else "000"
-    body = body[:m.start()] if m else body
+    for k in range(2):
+        r = subprocess.run(["curl", "-sS", "--max-time", "40", "-K", str(CONF),
+                            "-w", "\n__HTTP__%{http_code}", BASE + path], capture_output=True)
+        LAST.write_text(str(time.time()))
+        NREQ[0] += 1
+        body = r.stdout.decode("utf-8", "replace")
+        m = re.search(r"\n__HTTP__(\d+)$", body)
+        code = m.group(1) if m else "000"
+        body = body[:m.start()] if m else body
+        if code != "000" or k:
+            break
+        print(f"  接続できず(ステータスなし) {path}。60秒あけて1回だけやり直す", flush=True)   # 403 等はやり直さない
+        time.sleep(60)
     if code == "302" and redirect_ok:   # 確定出馬がまだ(枠順確定前出馬 /cyuou/thursday/ へ飛ばされる)
         return ""
     if code != "200":
