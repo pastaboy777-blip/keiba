@@ -1,0 +1,623 @@
+"""競馬ブック(中央)から、前日の出馬表と出走馬の過去走を取って data/jra/ に置く(JRA公式・netkeiba が使えない環境の立て直し用)。
+
+    python3 scripts/kb_jra_harvest.py --date 2026-12-12                 # 出馬表 → 出走馬の過去走
+    python3 scripts/kb_jra_harvest.py --date 2026-12-12 --shutuba-only  # 出馬表だけ
+    python3 scripts/kb_jra_harvest.py --date 2026-12-12 --seiseki 中京11  # その鞍の出走馬の過去走のレース成績(全頭)を補う
+    python3 scripts/kb_jra_harvest.py --date 2026-12-12 --build-only    # ネットに出ず、raw の HTML だけで作り直す
+
+出力(下流 jra_morning.py / jra_tenkai_zu.py / jra_nerai.py がそのまま読む形)
+  data/jra/shutuba_YYYYMMDD.jsonl   1行1鞍。jra_shutuba.py と同じキー(result は着順なし)
+  data/jra/races.jsonl              過去走。1行1鞍。jra_official.parse_race と同じキー
+  data/jra/course_YYYYMMDD.json     race_id → コース表記(「芝Ａ・右外」)。jra_nerai.py の内回り/外回りのキャッシュ
+  data/jra/grade_YYYYMMDD.json      race_id → G1/G2/G3/L。jra_nerai.py のグレードのキャッシュ
+
+ID の体系
+  race_id は JRA と同じ 12桁(年4+場2+回2+日2+R2。場は 01札幌…10小倉)に直して入れる。
+    競馬ブックの12桁は 年4+回2+場2+日2+R2 で、場コードは競馬ブック独自(例 2026-12-12: 05中山 01阪神 02中京)。
+    出馬表は日程ページの「中山N日目」の見出しで場を決め(kb_jra.races_from_nittei)、過去走は行の「2回京都9日目6R」から作る。
+    元の競馬ブックの ID は kb_id に残す。
+  horse_id は競馬ブックの馬コード(7桁)。JRA公式の10桁とは別物なので、JRA公式から取った races.jsonl と混ぜない。
+    下流は出馬表の horse_id と races.jsonl の horse_id を突き合わせるだけなので、両方を競馬ブックでそろえれば動く。
+
+過去走(馬ページの『完全データ』/db/uma/<馬コード>/kanzen。cookie 必須。1頭1リクエスト)
+  1走1ブロックで、日付・天候馬場・開催(回・場・日・R)・芝ダ・距離・クラス・頭数・ゲート(=馬番)・馬体重・
+  単勝オッズと人気・その馬の前半3F/上がり3F・ペース・レースの上がり4F/3F・通過順(1〜4角)・通し位置(内/中/外)・
+  着順・その馬のタイム・騎手・斤量・ラップ・1〜5着の馬(馬コード・タイム・騎手・斤量)が取れる。
+  取るのは「近10走」と「その日付から730日以内の全部」。中央の走だけ(地方・海外は捨てる)。
+  1つのレースに複数の出走馬がいれば1行にまとめる。1〜5着の馬は(通過順なしで)行に入れる
+  ── result[0] を勝ち馬にして、時計の基準(jra_time_model.target の result[0].time)が狂わないようにするため。
+  ★取れないもの: 上がり順位(agari_rank。その鞍の全頭の上がりが無いため None)、増減(前の走の馬体重との差で埋める)、
+    調教師、corners(4角の全頭の並び)、払戻。field_size は馬ページの頭数。
+  --seiseki で、その鞍の出走馬の過去走のレース成績ページ(全頭の着順・通過順・上がり)を取り、行を全頭に置き換える
+  (上がり順位も入る)。
+
+守ること
+  リクエストは 5.5秒以上あける(プロセスをまたいでも data/kb/.last_req で守る)。
+  200 以外(403/429/503 を含む)・ログアウト状態(ページに logout が無い)は、その場で止める(やり直さない)。
+  生の HTML は data/kb/raw/ に置き、再実行で取り直さない(止めても同じコマンドで続きから)。
+  data/ と scripts/ana/kb.conf はコミットしない。kb.conf の中身は表示しない。
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import html as _html
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import unicodedata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CONF = ROOT / "scripts" / "ana" / "kb.conf"
+JRA = ROOT / "data" / "jra"
+KB = ROOT / "data" / "kb"
+RAW = KB / "raw"
+LAST = KB / ".last_req"
+BASE = "https://p.keibabook.co.jp"
+WAIT = 5.5
+PLACES = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"]
+JCODE = {"札幌": "01", "函館": "02", "福島": "03", "新潟": "04", "東京": "05",
+         "中山": "06", "中京": "07", "京都": "08", "阪神": "09", "小倉": "10"}
+CIR = {c: i + 1 for i, c in enumerate("①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳")}
+NREQ = [0]
+
+
+class Stop(Exception):
+    pass
+
+
+# ────────────────────────── 取得 ──────────────────────────
+def fetch(path: str, cache: Path, force: bool = False, offline: bool = False, login_mark: str = "logout") -> str:
+    """BASE+path を1本取る。キャッシュがあればそれ。前のリクエストから WAIT 秒(プロセスをまたいで)あける。"""
+    if cache.exists() and cache.stat().st_size > 2000 and not force:
+        return cache.read_text(encoding="utf-8", errors="replace")
+    if offline:
+        return ""
+    KB.mkdir(parents=True, exist_ok=True)
+    try:
+        last = float(LAST.read_text())
+    except (OSError, ValueError):
+        last = 0.0
+    w = WAIT - (time.time() - last)
+    if w > 0:
+        time.sleep(w)
+    r = subprocess.run(["curl", "-sS", "--max-time", "40", "-K", str(CONF),
+                        "-w", "\n__HTTP__%{http_code}", BASE + path], capture_output=True)
+    LAST.write_text(str(time.time()))
+    NREQ[0] += 1
+    body = r.stdout.decode("utf-8", "replace")
+    m = re.search(r"\n__HTTP__(\d+)$", body)
+    code = m.group(1) if m else "000"
+    body = body[:m.start()] if m else body
+    if code != "200":
+        raise Stop(f"HTTP {code} {path}")
+    if login_mark and login_mark not in body:
+        raise Stop(f"ログアウト状態のページが返った({login_mark} が無い) {path}")
+    if "指定されたページは存在しません" in body:
+        return body
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(body, encoding="utf-8")
+    return body
+
+
+# ────────────────────────── 素の解釈 ──────────────────────────
+def flat(h: str) -> str:
+    return re.sub(r"\s+", " ", h)
+
+
+def txt(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(s or ""))).strip()
+
+
+def nfkc(s: str) -> str:
+    return unicodedata.normalize("NFKC", s or "")
+
+
+def tsec(s: str):
+    """'2.11.0' -> 131.0 / '59.8' -> 59.8"""
+    m = re.match(r"\s*(\d+)\.(\d{2})\.(\d)", s or "")
+    if m:
+        return round(int(m.group(1)) * 60 + int(m.group(2)) + int(m.group(3)) / 10, 1)
+    m = re.match(r"\s*(\d{2})\.(\d)\b", s or "")
+    return float(m.group(0)) if m else None
+
+
+def fnum(s):
+    try:
+        return float(s)
+    except (TypeError, ValueError):
+        return None
+
+
+def klass_of(s: str):
+    """'3歳以上1勝クラス' '2歳新馬' 'オープン' → (race_class, race_type)"""
+    s = nfkc(s).replace("500万", "1勝クラス").replace("1000万", "2勝クラス").replace("1600万", "3勝クラス")
+    c = re.search(r"(新馬|未勝利|\d勝クラス|オープン)", s)
+    t = re.search(r"(\d歳以上|\d歳)", s)
+    return (c.group(1) if c else None), (t.group(1) if t else None)
+
+
+def grade_of(s: str):
+    s = nfkc(s)
+    m = re.search(r"G\s*(III|II|I|[123])(?![A-Za-z])", s)
+    if m:
+        return "G" + {"I": "1", "II": "2", "III": "3"}.get(m.group(1), m.group(1))
+    if re.search(r"\(L\)|リステッド", s):
+        return "L"
+    return None
+
+
+def clean_name(s: str) -> str:
+    """'第６２回 中日新聞杯(ＧⅢ)' → '中日新聞杯'"""
+    s = nfkc(txt(s))
+    s = re.sub(r"^第\s*\d+\s*回\s*", "", s)
+    s = re.sub(r"\s*\((?:G(?:III|II|I|[123])|Jpn[123]|L|リステッド)\)\s*$", "", s)
+    return s.strip()
+
+
+def surface_of(s: str):
+    s = s or ""
+    return "障" if "障" in s else "芝" if "芝" in s else "ダ" if ("ダ" in s) else None
+
+
+# ────────────────────────── 日程・出馬表 ──────────────────────────
+def nittei(ymd: str, offline=False):
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from kb_jra import races_from_nittei
+    h = fetch(f"/cyuou/nittei/{ymd}", RAW / f"nittei_{ymd}.html", offline=offline)
+    races, c2p = races_from_nittei(h)
+    return races, c2p
+
+
+def jra_rid(year, place, kai, nichi, r) -> str:
+    return f"{int(year):04d}{JCODE[place]}{int(kai):02d}{int(nichi):02d}{int(r):02d}"
+
+
+def parse_syutuba(h: str, kb_id: str, place: str, date: str) -> dict:
+    t = flat(h)
+    hd = re.search(r"<h2>\s*(\d+)回(\S+?)(\d+)日目", t)
+    kai, nichi = (hd.group(1), hd.group(3)) if hd else (kb_id[4:6], kb_id[8:10])
+    if hd and hd.group(2) != place:
+        raise Stop(f"{kb_id}: 見出しの場 {hd.group(2)} と日程ページの場 {place} が合わない")
+    rno = int(kb_id[-2:])
+    h1 = re.search(r'class="h1block">\s*<h1>(.*?)</h1>\s*<p>(.*?)</p>', t)
+    name = clean_name(h1.group(1)) if h1 else ""
+    cond = nfkc(txt(h1.group(2))) if h1 else ""
+    dist = re.search(r'class="racekyori"><button[^>]*>(\d+)m', t)
+    shiba = re.search(r'class="raceshibada">\s*\(?([^<)]*)\)?', t)
+    course = nfkc(txt(shiba.group(1))) if shiba else ""
+    start = re.search(r'class="hassotime">\s*(\d+:\d+)', t)
+    cls, typ = klass_of(cond)
+    if not cls:
+        cls, typ2 = klass_of(name)
+        typ = typ or typ2
+    grade = grade_of(txt(h1.group(1)) if h1 else "")
+    sfc = surface_of(course)
+    if "障害" in name or "障害" in cond or "ジャンプ" in name:
+        sfc = "障"
+    tb = re.search(r'<table class="default syutuba.*?</table>', t)
+    tbs = tb.group(0) if tb else ""
+    hm = re.search(r"<thead>(.*?)</thead>", tbs)
+    head = [re.sub(r"\s+", "", txt(x)) for x in re.findall(r"<th[^>]*>(.*?)</th>", hm.group(1))] if hm else []
+    hidx = lambda *ns: next((head.index(n) for n in ns if n in head), None)  # noqa: E731
+    H = {k: hidx(*v) for k, v in dict(name=("馬名",), sex=("性齢",), jk=("騎手",), kin=("重量", "斤量"),
+                                       stable=("厩舎",), w=("馬体重(kg)", "馬体重"), dw=("増減",)).items()}
+    res = []
+    for tr in re.findall(r"<tr>(.*?)</tr>", tbs):
+        mu = re.search(r'<td class="umaban">\s*(\d+)\s*</td>', tr)
+        mn = re.search(r'<a href="/db/uma/(\d+)"[^>]*>([^<]+)</a>', tr)
+        if not (mu and mn):
+            continue
+        wk = re.search(r'class="waku(\d)"', tr)
+        tds = [txt(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr)]
+        nm = txt(mn.group(2)).replace("★", "").strip()
+        ni = next((i for i, c in enumerate(tds) if nm and nm in c), None)
+        nm = re.sub(r"^[(（\[［][外地父市抽招][)）\]］]", "", nm).strip()
+        off = (ni - H["name"]) if (ni is not None and H["name"] is not None) else None
+
+        def g(k):
+            if off is None or H.get(k) is None:
+                return ""
+            j = H[k] + off
+            return tds[j] if 0 <= j < len(tds) else ""
+        sa = re.match(r"(牡|牝|セン|セ|騸)\s*(\d{1,2})", nfkc(g("sex")))
+        jk = re.sub(r"[\s▲△☆◇★]", "", nfkc(g("jk")))
+        st_ = re.sub(r"^[美栗地外]\s*", "", g("stable")).strip()
+        w = re.match(r"(\d{3})", g("w"))
+        dwm = re.match(r"([+\-]?\d+)", nfkc(g("dw")))
+        res.append({"finish_pos": None, "umaban": int(mu.group(1)), "waku": int(wk.group(1)) if wk else None,
+                    "horse_id": mn.group(1), "horse_name": nm,
+                    "sex_age": ({"セン": "セ", "騸": "セ"}.get(sa.group(1), sa.group(1)) + sa.group(2)) if sa else None,
+                    "kinryo": fnum(g("kin")), "jockey": jk or None, "trainer": st_ or None,
+                    "weight": int(w.group(1)) if w else None,
+                    "weight_diff": int(dwm.group(1)) if (w and dwm) else None,
+                    "corner_pos": [], "time": None, "agari": None, "popularity": None})
+    return {"race_id": jra_rid(date[:4], place, kai, nichi, rno), "kb_id": kb_id, "date": date, "place": place,
+            "name": name, "distance": int(dist.group(1)) if dist else 0, "surface": sfc, "baba": None,
+            "field_size": len(res), "result": sorted(res, key=lambda x: x["umaban"]), "lap": [], "corners": {},
+            "payouts": {}, "race_class": cls, "race_type": typ, "grade": grade,
+            "start": start.group(1) if start else None, "course": course, "source": "keibabook shutuba"}
+
+
+# ────────────────────────── 完全データ(馬ページ) ──────────────────────────
+def parse_kanzen(h: str, umacd: str) -> list[dict]:
+    """馬ページ(完全データ)→ 1走1つ(古い順)。中央の走でないものも place=None で返す(馬体重の増減用)。"""
+    t = flat(h)
+    starts = [m.start() for m in re.finditer(r'<tr class="time">', t)]
+    out = []
+    for i, s in enumerate(starts):
+        blk = t[s:(starts[i + 1] if i + 1 < len(starts) else len(t))]
+        mh = re.search(r'<td rowspan="2" class="racemei[^"]*">\s*<p>(\d{4})年(\d+)月(\d+)日\(([^)]*)\)</p>\s*<p>(.*?)</p>', blk)
+        if not mh:
+            continue
+        y, mo, d = mh.group(1), int(mh.group(2)), int(mh.group(3))
+        tenki = mh.group(4)
+        head = nfkc(txt(mh.group(5)))
+        r = {"date": f"{y}-{mo:02d}-{d:02d}", "umacd": umacd}
+        mp = re.match(r"(\d+)回(\S+?)(\d+)日目(\d+)R\((.*?)\s*(\d{3,4})m\)", head)
+        r["place"] = mp.group(2) if mp and mp.group(2) in JCODE else None
+        r["head"] = head
+        if mp:
+            r.update(kai=int(mp.group(1)), nichi=int(mp.group(3)), rno=int(mp.group(4)),
+                     course=mp.group(5), distance=int(mp.group(6)), surface=surface_of(mp.group(5)))
+        else:
+            md = re.search(r"\((.*?)\s*(\d{3,4})m\)", head)
+            r.update(course=md.group(1) if md else None, distance=int(md.group(2)) if md else None,
+                     surface=surface_of(md.group(1)) if md else None)
+        bb = re.search(r"(良|稍重|稍|重|不良|不)", tenki.split("・")[-1])
+        r["baba"] = bb.group(1)[0] if bb else None
+        mk = re.search(r'<a href="/cyuou/seiseki/(\d{12})"[^>]*>(.*?)</a>\s*<p>(.*?)</p>', blk)
+        r["kb_id"] = mk.group(1) if mk else None
+        rn = mk.group(2) if mk else ""
+        icon = re.search(r'<span class="icon_grade[^"]*">(.*?)</span>', rn)
+        r["name"] = nfkc(txt(re.sub(r"<span.*?</span>", "", rn)))
+        r["joken"] = nfkc(txt(mk.group(3))) if mk else ""
+        ic = nfkc(txt(icon.group(1))) if icon else ""
+        if ic:
+            r["grade"] = grade_of(ic) or ("L" if ic == "L" else None)
+            r["race_class"] = "オープン" if (r["grade"] or ic == "オープン") else klass_of(ic)[0]
+            r["race_type"] = None
+        else:
+            r["grade"] = None
+            r["race_class"], r["race_type"] = klass_of(r["name"])
+        if "障" in (r.get("course") or "") or "障害" in r["name"]:
+            r["surface"] = "障"
+        # 時計の列(1〜5着+自分)と、馬・騎手の列
+        tr_time = blk[:blk.find('<tr class="kbamei">')] if '<tr class="kbamei">' in blk else blk
+        tcells = re.findall(r'<td( class="active")?>\s*(?:<!--.*?-->)?\s*([^<]*?)\s*</td>', tr_time)
+        mkb = re.search(r'<tr class="kbamei">(.*?)</tr>', blk)
+        kcells = re.findall(r"<td( class=\"active\")?>(.*?)</td>", mkb.group(1)) if mkb else []
+        others = []
+        for j, (act, tv) in enumerate(tcells[:6]):
+            kc = kcells[j][1] if j < len(kcells) else ""
+            jk = re.search(r'/db/kisyu/[^"]*"[^>]*>([^<]+)</a>\s*([\d.]+)?', kc)
+            if act:
+                r["time"] = tsec(tv)
+                mm = re.search(r"\((.*?)\)", tv)
+                r["margin"] = mm.group(1) if mm else ""
+                r["jockey"] = re.sub(r"[\s▲△☆◇★]", "", nfkc(jk.group(1))) if jk else None
+                r["kinryo"] = fnum(jk.group(2)) if jk and jk.group(2) else None
+                continue
+            mu = re.search(r'/db/uma/(\d+)"[^>]*>([^<]+)</a>', kc)
+            if not tv or not mu:
+                continue
+            mm = re.search(r"\((.*?)\)", tv)
+            others.append({"pos": j + 1, "horse_id": mu.group(1), "horse_name": txt(mu.group(2)),
+                           "time": tsec(tv), "margin": mm.group(1) if mm else "",
+                           "jockey": re.sub(r"[\s▲△☆◇★]", "", nfkc(jk.group(1))) if jk else None,
+                           "kinryo": fnum(jk.group(2)) if jk and jk.group(2) else None})
+        r["others"] = others
+        det = re.search(r'<td rowspan="2" class="detail">(.*?)</td>\s*</tr>', blk)
+        dd = det.group(1) if det else ""
+        dtx = nfkc(txt(dd))
+        mn = re.search(r"(\d+)頭(\d+)ｹﾞｰﾄ|(\d+)頭(\d+)ゲート", txt(dd))
+        r["n"] = int(mn.group(1) or mn.group(3)) if mn else None
+        r["gate"] = int(mn.group(2) or mn.group(4)) if mn else None
+        mw = re.search(r"\b(\d{3})K", dtx)
+        r["weight"] = int(mw.group(1)) if mw else None
+        mo_ = re.search(r"([\d.]+)\((\d+)人気\)", dtx)
+        r["odds"] = fnum(mo_.group(1)) if mo_ else None
+        r["popularity"] = int(mo_.group(2)) if mo_ else None
+        mf = re.search(r"前\s*([\d.]+)\s*-\s*後\s*([\d.]+)", dtx)
+        r["first3"] = fnum(mf.group(1)) if mf else None
+        ma = re.search(r"後\s*(\d+\.\d)", dtx)
+        r["agari"] = fnum(ma.group(1)) if ma else None
+        r["agari_bold"] = bool(re.search(r"後\s*<strong>", dd))   # 競馬ブックの太字(上がり最速)
+        mpc = re.search(r"([HMS])ペース", dtx)
+        r["pace"] = mpc.group(1) if mpc else None
+        mr = re.search(r"上り\s*([\d.]*\d)?\s*-\s*(\d+\.\d)", dtx)
+        r["race_4f"] = fnum(mr.group(1)) if mr and mr.group(1) else None
+        r["race_3f"] = fnum(mr.group(2)) if mr else None
+        mt = re.search(r'<ul class="tuka">(.*?)</ul>', dd)
+        cp = []
+        for li in re.findall(r"<li[^>]*>(.*?)</li>", mt.group(1) if mt else ""):
+            v = txt(li)
+            if not v:
+                continue
+            v = CIR.get(v, v)
+            try:
+                cp.append(int(v))
+            except ValueError:
+                pass
+        r["corner_pos"] = cp
+        ml = re.search(r"</ul>\s*</dt>\s*<dt>\s*<p>\s*(最内|内|中|外|大外)?\s*</p>", dd)
+        r["lane"] = ml.group(1) if ml and ml.group(1) else None
+        mc = re.search(r'class="k_datacyaku[^"]*">\s*([^<]*)</span>', dd)
+        ck = txt(mc.group(1)) if mc else ""
+        r["chaku_raw"] = ck
+        r["finish_pos"] = int(re.match(r"(\d+)", ck).group(1)) if re.match(r"(\d+)着", ck) else None
+        mlp = re.search(r'<tr class="laptime">\s*<td[^>]*>\s*<p>\s*([\d.\-\s]+?)\s*</p>', blk)
+        r["lap"] = [float(x) for x in re.findall(r"\d+\.\d", mlp.group(1))] if mlp else []
+        out.append(r)
+    out.sort(key=lambda z: z["date"])
+    prev = None
+    for r in out:
+        r["weight_diff"] = (r["weight"] - prev) if (r.get("weight") and prev) else None
+        if r.get("weight"):
+            prev = r["weight"]
+    return out
+
+
+def pick_runs(runs: list[dict], day: dt.date, n_recent=10, days=730) -> list[dict]:
+    """中央の走のうち、day より前の近 n_recent 走 + day から days 日以内。"""
+    rs = [r for r in runs if r.get("place") and r.get("distance") and dt.date.fromisoformat(r["date"]) < day]
+    rs.sort(key=lambda r: r["date"], reverse=True)
+    lim = day - dt.timedelta(days=days)
+    return [r for i, r in enumerate(rs) if i < n_recent or dt.date.fromisoformat(r["date"]) >= lim]
+
+
+def run_to_entry(r: dict) -> dict:
+    return {"finish_pos": r["finish_pos"], "waku": None, "umaban": r.get("gate"), "horse_id": r["umacd"],
+            "horse_name": r.get("horse_name"), "sex_age": None, "kinryo": r.get("kinryo"),
+            "jockey": r.get("jockey"), "trainer": None, "time": r.get("time"), "margin": r.get("margin", ""),
+            "corner_pos": r.get("corner_pos") or [], "agari": r.get("agari"), "popularity": r.get("popularity"),
+            "weight": r.get("weight"), "weight_diff": r.get("weight_diff"), "win_odds": r.get("odds"),
+            "agari_rank": None, "agari_best": r.get("agari_bold"), "first3": r.get("first3"), "lane": r.get("lane"),
+            "full": True}
+
+
+def race_row_of(r: dict) -> dict:
+    return {"race_id": jra_rid(r["date"][:4], r["place"], r["kai"], r["nichi"], r["rno"]), "kb_id": r.get("kb_id"),
+            "date": r["date"], "place": r["place"], "name": r.get("name") or "", "distance": r["distance"],
+            "surface": r["surface"], "baba": r.get("baba"), "field_size": r.get("n") or 0, "result": [],
+            "lap": r.get("lap") or [], "race_class": r.get("race_class"), "race_type": r.get("race_type"),
+            "grade": r.get("grade"), "corners": {}, "payouts": {}, "trio_odds": {}, "trifecta_odds": {},
+            "pace": r.get("pace"), "race_3f": r.get("race_3f"), "race_4f": r.get("race_4f"),
+            "course": r.get("course"), "source": "keibabook kanzen"}
+
+
+def merge_run(rows: dict, r: dict, name: str):
+    """1走を races の行に入れる(その馬の行は完全な形、1〜5着の他馬は通過順なし)。"""
+    d = race_row_of(r)
+    row = rows.get(d["race_id"])
+    if row is None:
+        rows[d["race_id"]] = row = d
+    if row.get("source") == "keibabook seiseki":   # 全頭そろった行には触らない
+        return
+    for k in ("lap", "pace", "race_3f", "race_4f"):
+        if not row.get(k) and d.get(k):
+            row[k] = d[k]
+    by = {x["horse_id"]: x for x in row["result"]}
+    e = run_to_entry(dict(r, horse_name=name))
+    if e["finish_pos"] is not None:      # 中止・除外はその馬の行を入れない(1〜5着の他馬は入れる)
+        by[e["horse_id"]] = e
+    for o in r.get("others") or []:
+        x = by.get(o["horse_id"])
+        if x and x.get("full"):
+            continue
+        by[o["horse_id"]] = {"finish_pos": o["pos"], "waku": None, "umaban": None, "horse_id": o["horse_id"],
+                             "horse_name": o["horse_name"], "sex_age": None, "kinryo": o.get("kinryo"),
+                             "jockey": o.get("jockey"), "trainer": None, "time": o.get("time"),
+                             "margin": o.get("margin", ""), "corner_pos": [], "agari": None, "popularity": None,
+                             "weight": None, "weight_diff": None, "win_odds": None, "agari_rank": None, "full": False}
+    row["result"] = sorted(by.values(), key=lambda x: (x["finish_pos"] or 99, x["horse_id"]))
+
+
+# ────────────────────────── レース成績(全頭) ──────────────────────────
+def parse_seiseki(h: str, base: dict) -> dict | None:
+    """/cyuou/seiseki/<kb_id> → 全頭の行。base は同じ鞍の kanzen 由来の行(日付・場・距離など)。"""
+    sys.path.insert(0, str(ROOT / "scripts" / "ana"))
+    import kb as K
+    t = h
+    head, _ = K._header(t, "馬名")
+    if not head:
+        return None
+    I = {k: K._idx(head, *v) for k, v in dict(
+        chaku=("着順",), waku=("枠番",), ub=("馬番",), name=("馬名",), sex=("性齢",),
+        kin=("重量",), jk=("騎手",), time=("タイム",), sa=("着差",), pas=("通過順位",),
+        agari=("上り3F",), nin=("単人気", "人気"), odds=("単勝オッズ", "単勝"),
+        w=("馬体重",), dw=("増減",), stable=("厩舎", "調教師")).items()}
+    res = []
+    for tr in K._TR.finditer(t):
+        c = K.cells(tr.group(1))
+        m = re.search(r'/db/uma/(\d+)', tr.group(1))
+        if not m or I["name"] is None:
+            continue
+        real = None
+        mn = re.search(r'/db/uma/\d+"[^>]*>(?:<[^>]+>)*([^<]+)', tr.group(1))
+        real = txt(mn.group(1)) if mn else ""
+        # 列ずれ(見出しに無いセルが入る)を、馬名の位置で合わせる
+        off = next((dd for dd in (0, 1, -1, 2, -2) if 0 <= I["name"] + dd < len(c) and real and real in c[I["name"] + dd]), None)
+        if off is None:
+            continue
+
+        def g(k):
+            j = I[k]
+            if j is None:
+                return ""
+            j += off if j >= I["name"] else 0
+            return c[j] if 0 <= j < len(c) else ""
+        ck = g("chaku")
+        pas = [int(x) for x in re.findall(r"\d+", g("pas"))]
+        w = re.match(r"(\d{3})", g("w") or "")
+        dwm = re.search(r"([+\-]?\d+)", g("dw") or "")
+        res.append({"finish_pos": int(ck) if ck.isdigit() else None, "waku": int(g("waku")) if g("waku").isdigit() else None,
+                    "umaban": int(g("ub")) if g("ub").isdigit() else None, "horse_id": m.group(1),
+                    "horse_name": real, "sex_age": g("sex") or None, "kinryo": fnum(g("kin")),
+                    "jockey": re.sub(r"[\s▲△☆◇★]", "", nfkc(g("jk"))) or None, "trainer": g("stable") or None,
+                    "time": tsec(g("time")), "margin": g("sa"), "corner_pos": pas, "agari": fnum(g("agari")),
+                    "popularity": int(g("nin")) if g("nin").isdigit() else None,
+                    "weight": int(w.group(1)) if w else None,
+                    "weight_diff": int(dwm.group(1)) if (dwm and w) else None,
+                    "win_odds": fnum(g("odds")), "full": True})
+    fin = [x for x in res if x["finish_pos"]]
+    if not fin:
+        return None
+    have = sorted((x for x in fin if x["agari"]), key=lambda x: x["agari"])
+    for i, x in enumerate(have):
+        x["agari_rank"] = 1 + sum(1 for y in have if y["agari"] < x["agari"])
+    for x in res:
+        x.setdefault("agari_rank", None)
+    lap = re.search(r"(\d+\.\d(?:\s*-\s*\d+\.\d){3,})", flat(txt(t)))
+    d = dict(base)
+    d["result"] = sorted(fin, key=lambda x: x["finish_pos"])
+    d["field_size"] = len(res) if len(res) >= len(fin) else d.get("field_size")
+    if lap and not d.get("lap"):
+        d["lap"] = [float(x) for x in re.findall(r"\d+\.\d", lap.group(1))]
+    d["source"] = "keibabook seiseki"
+    return d
+
+
+# ────────────────────────── 読み書き ──────────────────────────
+def load_races() -> dict:
+    p = JRA / "races.jsonl"
+    rows = {}
+    if p.exists():
+        for line in p.open(encoding="utf-8"):
+            if line.strip():
+                d = json.loads(line)
+                rows[d["race_id"]] = d
+    return rows
+
+
+def save_races(rows: dict):
+    p = JRA / "races.jsonl"
+    tmp = p.with_suffix(".jsonl.tmp")
+    with tmp.open("w", encoding="utf-8") as fo:
+        for d in sorted(rows.values(), key=lambda d: (d["date"], d["race_id"])):
+            if not d.get("result"):
+                continue
+            fo.write(json.dumps(d, ensure_ascii=False) + "\n")
+    tmp.replace(p)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--date", required=True)
+    ap.add_argument("--shutuba-only", action="store_true")
+    ap.add_argument("--build-only", action="store_true", help="ネットに出ない(raw の HTML だけで作る)")
+    ap.add_argument("--recent", type=int, default=10)
+    ap.add_argument("--days", type=int, default=730)
+    ap.add_argument("--seiseki", nargs="*", default=None, help="例: 中京11 阪神11。その鞍の出走馬の過去走のレース成績を全頭で補う")
+    ap.add_argument("--seiseki-recent", type=int, default=5, help="--seiseki で補う走(各馬の近N走)")
+    a = ap.parse_args()
+    if not CONF.exists() and not a.build_only:
+        sys.exit("scripts/ana/kb.conf がない")
+    D, ymd = a.date, a.date.replace("-", "")
+    day = dt.date.fromisoformat(D)
+    JRA.mkdir(parents=True, exist_ok=True)
+    KB.mkdir(parents=True, exist_ok=True)
+    import fcntl
+    lockf = open(KB / ".harvest.lock", "w")
+    try:   # 2本同時に回すと間隔が守れないので、同時実行は止める
+        fcntl.flock(lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("別の kb_jra_harvest.py が動いている(data/kb/.harvest.lock)。終わってから回す")
+    t0 = time.time()
+    log = lambda s: print(f"[{time.strftime('%H:%M:%S')} 経過{(time.time() - t0) / 60:.1f}分 req{NREQ[0]}] {s}", flush=True)  # noqa: E731
+    off = a.build_only
+    try:
+        races, c2p = nittei(ymd, offline=off)
+        log(f"{D}: 場コード " + " ".join(f"{k}={v}" for k, v in sorted(c2p.items())) + f" / {len(races)}鞍")
+        sh = []
+        for kb_id, place in races:
+            h = fetch(f"/cyuou/syutuba/{kb_id}", RAW / f"syutuba_{kb_id}.html", offline=off)
+            if not h:
+                log(f"  {place}{int(kb_id[-2:])}R 出馬表なし")
+                continue
+            row = parse_syutuba(h, kb_id, place, D)
+            sh.append(row)
+        sh.sort(key=lambda d: (d["place"], d["race_id"]))
+        bad = [f"{d['place']}{int(d['race_id'][-2:])}R" for d in sh if not d["result"] or any(x["umaban"] is None for x in d["result"])]
+        with (JRA / f"shutuba_{ymd}.jsonl").open("w", encoding="utf-8") as fo:
+            for d in sh:
+                fo.write(json.dumps(d, ensure_ascii=False) + "\n")
+        log(f"出馬表 {len(sh)}鞍 {sum(len(d['result']) for d in sh)}頭 → data/jra/shutuba_{ymd}.jsonl"
+            + (f"  馬番なし: {' '.join(bad)}" if bad else ""))
+        for d in sh:
+            log(f"  {d['place']}{int(d['race_id'][-2:]):>2}R {d['surface']}{d['distance']} {d['field_size']}頭 "
+                f"{d['race_class'] or '-'} {d['grade'] or ''} {d['name']} ({d['course']})")
+        # jra_nerai.py のキャッシュ(コース表記・グレード)。既にあるキーは変えない
+        for fn, key in ((f"course_{ymd}.json", "course"), (f"grade_{ymd}.json", "grade")):
+            p = JRA / fn
+            c = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+            for d in sh:
+                c.setdefault(d["race_id"], (d.get(key) or "") if key == "grade" else d.get("course") or "")
+            p.write_text(json.dumps(c, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+        if a.shutuba_only:
+            log("出馬表だけ(--shutuba-only)")
+            return
+        horses = {}
+        for d in sh:
+            for x in d["result"]:
+                horses.setdefault(x["horse_id"], x["horse_name"])
+        rows = load_races()
+        got, miss, nruns = 0, [], 0
+        picked = {}
+        for i, (hid, nm) in enumerate(sorted(horses.items()), 1):
+            h = fetch(f"/db/uma/{hid}/kanzen", RAW / f"umafull_{hid}.html", offline=off)
+            if not h:
+                miss.append(nm)
+                continue
+            runs = parse_kanzen(h, hid)
+            sel = pick_runs(runs, day, a.recent, a.days)
+            picked[hid] = sel
+            got += 1
+            nruns += len(sel)
+            for r in sel:
+                merge_run(rows, r, nm)
+            if i % 25 == 0 or i == len(horses):
+                log(f"馬ページ {i}/{len(horses)}")
+                save_races(rows)
+        save_races(rows)
+        log(f"{D}: 馬 {got}/{len(horses)}頭 取れた(取れない {len(miss)}: {' '.join(miss)}) 過去走 {nruns}走 → races.jsonl {len(rows)}鞍")
+        if a.seiseki is not None:
+            want = set(a.seiseki)
+            todo = []
+            for d in sh:
+                tag = f"{d['place']}{int(d['race_id'][-2:])}"
+                if want and tag not in want:
+                    continue
+                for x in d["result"]:
+                    for r in (picked.get(x["horse_id"]) or [])[:a.seiseki_recent]:
+                        if r.get("kb_id"):
+                            todo.append((jra_rid(r["date"][:4], r["place"], r["kai"], r["nichi"], r["rno"]), r["kb_id"]))
+            todo = list(dict.fromkeys(todo))
+            log(f"レース成績で補う: {len(todo)}鞍")
+            for j, (rid, kid) in enumerate(todo, 1):
+                if rows.get(rid, {}).get("source") == "keibabook seiseki":
+                    continue
+                h = fetch(f"/cyuou/seiseki/{kid}", RAW / f"seiseki_{kid}.html", offline=off)
+                if not h:
+                    continue
+                nd = parse_seiseki(h, rows[rid])
+                if nd and len(nd["result"]) >= len([x for x in rows[rid]["result"] if x.get("full")]):
+                    rows[rid] = nd
+                else:
+                    log(f"  {rid} ({kid}) 成績が読めない/頭数が足りない")
+                if j % 20 == 0 or j == len(todo):
+                    log(f"  レース成績 {j}/{len(todo)}")
+                    save_races(rows)
+            save_races(rows)
+        log("KB_HARVEST_DONE")
+    except Stop as e:
+        log(f"止めました: {e}  (やり直していない。同じコマンドで続きから)")
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
