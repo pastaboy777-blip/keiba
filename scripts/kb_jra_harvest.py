@@ -71,7 +71,8 @@ class Stop(Exception):
 
 
 # ────────────────────────── 取得 ──────────────────────────
-def fetch(path: str, cache: Path, force: bool = False, offline: bool = False, login_mark: str = "logout") -> str:
+def fetch(path: str, cache: Path, force: bool = False, offline: bool = False, login_mark: str = "logout",
+          redirect_ok: bool = False) -> str:
     """BASE+path を1本取る。キャッシュがあればそれ。前のリクエストから WAIT 秒(プロセスをまたいで)あける。"""
     if cache.exists() and cache.stat().st_size > 2000 and not force:
         return cache.read_text(encoding="utf-8", errors="replace")
@@ -93,6 +94,8 @@ def fetch(path: str, cache: Path, force: bool = False, offline: bool = False, lo
     m = re.search(r"\n__HTTP__(\d+)$", body)
     code = m.group(1) if m else "000"
     body = body[:m.start()] if m else body
+    if code == "302" and redirect_ok:   # 確定出馬がまだ(枠順確定前出馬 /cyuou/thursday/ へ飛ばされる)
+        return ""
     if code != "200":
         raise Stop(f"HTTP {code} {path}")
     if login_mark and login_mark not in body:
@@ -177,7 +180,7 @@ def jra_rid(year, place, kai, nichi, r) -> str:
     return f"{int(year):04d}{JCODE[place]}{int(kai):02d}{int(nichi):02d}{int(r):02d}"
 
 
-def parse_syutuba(h: str, kb_id: str, place: str, date: str) -> dict:
+def parse_syutuba(h: str, kb_id: str, place: str, date: str, maeday: bool = False) -> dict:
     t = flat(h)
     hd = re.search(r"<h2>\s*(\d+)回(\S+?)(\d+)日目", t)
     kai, nichi = (hd.group(1), hd.group(3)) if hd else (kb_id[4:6], kb_id[8:10])
@@ -210,7 +213,7 @@ def parse_syutuba(h: str, kb_id: str, place: str, date: str) -> dict:
     for tr in re.findall(r"<tr>(.*?)</tr>", tbs):
         mu = re.search(r'<td class="umaban">\s*(\d+)\s*</td>', tr)
         mn = re.search(r'<a href="/db/uma/(\d+)"[^>]*>([^<]+)</a>', tr)
-        if not (mu and mn):
+        if not mn or (not mu and not maeday):
             continue
         wk = re.search(r'class="waku(\d)"', tr)
         tds = [txt(x) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr)]
@@ -229,7 +232,7 @@ def parse_syutuba(h: str, kb_id: str, place: str, date: str) -> dict:
         st_ = re.sub(r"^[美栗地外]\s*", "", g("stable")).strip()
         w = re.match(r"(\d{3})", g("w"))
         dwm = re.match(r"([+\-]?\d+)", nfkc(g("dw")))
-        res.append({"finish_pos": None, "umaban": int(mu.group(1)), "waku": int(wk.group(1)) if wk else None,
+        res.append({"finish_pos": None, "umaban": int(mu.group(1)) if mu else None, "waku": int(wk.group(1)) if wk else None,
                     "horse_id": mn.group(1), "horse_name": nm,
                     "sex_age": ({"セン": "セ", "騸": "セ"}.get(sa.group(1), sa.group(1)) + sa.group(2)) if sa else None,
                     "kinryo": fnum(g("kin")), "jockey": jk or None, "trainer": st_ or None,
@@ -238,9 +241,10 @@ def parse_syutuba(h: str, kb_id: str, place: str, date: str) -> dict:
                     "corner_pos": [], "time": None, "agari": None, "popularity": None})
     return {"race_id": jra_rid(date[:4], place, kai, nichi, rno), "kb_id": kb_id, "date": date, "place": place,
             "name": name, "distance": int(dist.group(1)) if dist else 0, "surface": sfc, "baba": None,
-            "field_size": len(res), "result": sorted(res, key=lambda x: x["umaban"]), "lap": [], "corners": {},
+            "field_size": len(res), "result": sorted(res, key=lambda x: (x["umaban"] or 99)), "lap": [], "corners": {},
             "payouts": {}, "race_class": cls, "race_type": typ, "grade": grade,
-            "start": start.group(1) if start else None, "course": course, "source": "keibabook shutuba"}
+            "start": start.group(1) if start else None, "course": course,
+            "source": "keibabook thursday" if maeday else "keibabook shutuba"}
 
 
 # ────────────────────────── 完全データ(馬ページ) ──────────────────────────
@@ -535,18 +539,25 @@ def main():
         log(f"{D}: 場コード " + " ".join(f"{k}={v}" for k, v in sorted(c2p.items())) + f" / {len(races)}鞍")
         sh = []
         for kb_id, place in races:
-            h = fetch(f"/cyuou/syutuba/{kb_id}", RAW / f"syutuba_{kb_id}.html", offline=off)
+            h = fetch(f"/cyuou/syutuba/{kb_id}", RAW / f"syutuba_{kb_id}.html", offline=off, redirect_ok=True)
+            mae = False
+            if not h:   # 確定出馬がまだ → 枠順確定前出馬(馬番なし)で出走馬だけ拾う。キャッシュは取得日つき
+                h = fetch(f"/cyuou/thursday/{kb_id}", RAW / f"thursday_{kb_id}_{time.strftime('%Y%m%d')}.html", offline=off)
+                mae = True
             if not h:
                 log(f"  {place}{int(kb_id[-2:])}R 出馬表なし")
                 continue
-            row = parse_syutuba(h, kb_id, place, D)
+            row = parse_syutuba(h, kb_id, place, D, maeday=mae)
             sh.append(row)
         sh.sort(key=lambda d: (d["place"], d["race_id"]))
         bad = [f"{d['place']}{int(d['race_id'][-2:])}R" for d in sh if not d["result"] or any(x["umaban"] is None for x in d["result"])]
-        with (JRA / f"shutuba_{ymd}.jsonl").open("w", encoding="utf-8") as fo:
+        spath = JRA / f"shutuba_{ymd}.jsonl"
+        if bad:   # 馬番が入っていない鞍がある → 下流の出馬表は書かない(推測で振らない)。出走馬だけ別名で残す
+            spath = JRA / f"shutuba_{ymd}_kakuteimae.jsonl"
+        with spath.open("w", encoding="utf-8") as fo:
             for d in sh:
                 fo.write(json.dumps(d, ensure_ascii=False) + "\n")
-        log(f"出馬表 {len(sh)}鞍 {sum(len(d['result']) for d in sh)}頭 → data/jra/shutuba_{ymd}.jsonl"
+        log(f"出馬表 {len(sh)}鞍 {sum(len(d['result']) for d in sh)}頭 → {spath.relative_to(ROOT)}"
             + (f"  馬番なし: {' '.join(bad)}" if bad else ""))
         for d in sh:
             log(f"  {d['place']}{int(d['race_id'][-2:]):>2}R {d['surface']}{d['distance']} {d['field_size']}頭 "
@@ -586,18 +597,25 @@ def main():
         save_races(rows)
         log(f"{D}: 馬 {got}/{len(horses)}頭 取れた(取れない {len(miss)}: {' '.join(miss)}) 過去走 {nruns}走 → races.jsonl {len(rows)}鞍")
         if a.seiseki is not None:
+            # 対象: 指定の鞍(「中京11」、R だけの「10」も可。空なら全鞍)の出走馬の近N走。
+            # 今日と同じ芝ダ・距離±400m の走(下流の上がり順位＝終い が使う走)を先に取る
             want = set(a.seiseki)
-            todo = []
+            cand = []
             for d in sh:
-                tag = f"{d['place']}{int(d['race_id'][-2:])}"
-                if want and tag not in want:
+                rno = int(d["race_id"][-2:])
+                tag = f"{d['place']}{rno}"
+                if want and tag not in want and str(rno) not in want:
                     continue
                 for x in d["result"]:
-                    for r in (picked.get(x["horse_id"]) or [])[:a.seiseki_recent]:
-                        if r.get("kb_id"):
-                            todo.append((jra_rid(r["date"][:4], r["place"], r["kai"], r["nichi"], r["rno"]), r["kb_id"]))
-            todo = list(dict.fromkeys(todo))
-            log(f"レース成績で補う: {len(todo)}鞍")
+                    for k, r in enumerate((picked.get(x["horse_id"]) or [])[:a.seiseki_recent]):
+                        if not r.get("kb_id"):
+                            continue
+                        same = r.get("surface") == d["surface"] and abs((r.get("distance") or 0) - d["distance"]) <= 400
+                        cand.append(((0 if same else 1, k), jra_rid(r["date"][:4], r["place"], r["kai"], r["nichi"], r["rno"]), r["kb_id"]))
+            cand.sort(key=lambda z: z[0])
+            todo = list(dict.fromkeys((rid, kid) for _, rid, kid in cand))
+            n0 = len(dict.fromkeys((rid, kid) for pr, rid, kid in cand if pr[0] == 0))
+            log(f"レース成績で補う: {len(todo)}鞍(うち同じ芝ダ・距離±400m {n0}鞍を先に)")
             for j, (rid, kid) in enumerate(todo, 1):
                 if rows.get(rid, {}).get("source") == "keibabook seiseki":
                     continue

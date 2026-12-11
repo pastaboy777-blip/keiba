@@ -36,6 +36,8 @@ kensho(翌日)
 
 共通
   --dry-run  何を呼ぶかだけ表示(ネットに出ない・ファイルを書かない)
+  --shutuba-nokosu  zenjitsu: JRA公式の出馬表を取らず、既にある shutuba_YYYYMMDD.jsonl(kb_jra_harvest.py の出力など)を使う。
+             馬場も --baba で全場を書けば JRA公式に出ない(書かない場があると公式の馬場情報を取りに行く)
   --sokuhou-nokosu  jra_today.py に --sokuhou-nokosu を渡す(速報のまま入った鞍を取り直さない。前のとおり)
   --zenso-mae  jra_morning.py / jra_today.py に --zenso-mae を渡す(前走の1角が予想1角より0.2以上前の馬を前に寄せる。
              既定はオフ。オン/オフの比べは scripts/jra_maede_hikaku.py)
@@ -429,14 +431,19 @@ def zenjitsu(a) -> None:
     sp = JRA / f"shutuba_{ymd}.jsonl"
     bak = sp.with_suffix(".jsonl.bak")
     print(f"== 前日の準備 {D} ==")
-    if not a.dry_run and sp.exists():
-        shutil.copy2(sp, bak)
-    try:
-        run([PY, str(S / "jra_shutuba.py"), "--date", D], a.dry_run, jra=True)
-    except Stop:
-        if bak.exists():
-            bak.replace(sp)
-        raise
+    if a.shutuba_nokosu:   # JRA公式の出馬表を取らず、既にある shutuba(例 kb_jra_harvest.py が書いたもの)を使う
+        print(f"\n-- 出馬表は取らない(--shutuba-nokosu): {sp.relative_to(ROOT)} をそのまま使う --")
+        if not a.dry_run and not sp.exists():
+            raise Stop(f"{sp.relative_to(ROOT)} が無い(--shutuba-nokosu)。先に scripts/kb_jra_harvest.py --date {D} を回す")
+    else:
+        if not a.dry_run and sp.exists():
+            shutil.copy2(sp, bak)
+        try:
+            run([PY, str(S / "jra_shutuba.py"), "--date", D], a.dry_run, jra=True)
+        except Stop:
+            if bak.exists():
+                bak.replace(sp)
+            raise
     print("\n-- 馬番の確認 --")
     if a.dry_run:
         print("  (全鞍に馬番が入っていなければ、入っている鞍/入っていない鞍を出して止まる)")
@@ -629,6 +636,9 @@ def main() -> None:
     ap.add_argument("--baba-kara-nokosu", action="store_true",
                     help="zenjitsu: 公式の馬場情報の中身が空の枠も数える(2026-12-05 より前の動き。空の枠があると直近の発表を使わず良に落ちる)")
     ap.add_argument("--no-kb", action="store_true", help="zenjitsu: 競馬ブックを取らない")
+    ap.add_argument("--shutuba-nokosu", action="store_true",
+                    help="zenjitsu: JRA公式の出馬表(jra_shutuba.py)を取らず、既にある data/jra/shutuba_YYYYMMDD.jsonl を使う"
+                         "(JRA公式が使えないとき。scripts/kb_jra_harvest.py で作ったもの)")
     ap.add_argument("--zenso-mae", action="store_true", help="展開図を --zenso-mae で作る(前走前の寄せ。既定はオフ)")
     ap.add_argument("--sokuhou-nokosu", action="store_true", help="jra_today.py に --sokuhou-nokosu を渡す(速報のまま入った鞍を取り直さない。前のとおり)")
     ap.add_argument("--zure-nashi", action="store_true",
