@@ -32,7 +32,7 @@
                      馬の left から順位を読む（図を作った**当時の図**）。値（pos）は出ないので
                      順位のずれだけになる。
   --old a,b         calc のとき tenkai_zu.py の「戻す口」を足す（例 funa-old,kinsei-old）。
-                     使える口 … funa-old kinsei-old other-old pz-old no-ninmix no-shrink
+                     使える口 … funa-old kinsei-old other-old pz-old map-old jkmid-old no-ninmix no-shrink
                      no-kyori no-waku1 pos-median pos-mazeru
   --min-n 15        ランキングに載せる条件の最低頭数（既定15）
   --out PREFIX      PREFIX.json（馬ごとの行と集計）と PREFIX.md（表）を書く。無ければ画面だけ
@@ -89,6 +89,7 @@ SIX = {('川崎', 2000), ('川崎', 2100), ('大井', 2400), ('船橋', 2200), (
 OLD_FLAGS = {
     'funa-old': ('VEN_OLD', True), 'kinsei-old': ('KINSEI_OLD', True),
     'other-old': ('OTHER_OLD', True), 'pz-old': ('PZ_OLD', True),
+    'map-old': ('MAP_OLD', True), 'jkmid-old': ('JKMID_OLD', True),
     'no-ninmix': ('NINMIX', False), 'no-shrink': ('SHRINK', False),
     'no-kyori': ('KYORI', False), 'no-waku1': ('WAKU1', False),
     'pos-median': ('POS_MEDIAN', True), 'pos-mazeru': ('POS_MAZERU', True),
@@ -329,6 +330,7 @@ def main():
     # tojitsu.py --hyojun の既定（main() が `--x not in a` で立てる値）をそのまま置く
     for k, val in dict(POS_NAMA=True, NINMIX=True, SHRINK=True, KYORI=True, WAKU1=True,
                        VEN_OLD=False, KINSEI_OLD=False, OTHER_OLD=False, PZ_OLD=False,
+                       MAP_OLD=False, JKMID_OLD=False,
                        POS_MEDIAN=False, POS_MAZERU=False, OLD_C4=False, OLD_NOMB=False,
                        SWAPDU=False, NOPAST_CENTER=False).items():
         setattr(TZ, k, val)
