@@ -4,6 +4,9 @@
 
   python3 zu_kensho.py <カードjson> <結果ディレクトリ> --ven 浦和 [--half] [--cy 調教json]
 
+  開催ぶんまとめて「どの条件でずれが大きいか」と「口の効き目」を出すのは `--joken`（KUCHI の★★）
+  python3 zu_kensho.py --joken --ven 船橋 --day <card.json> <結果dir> [--day ... ...]
+
 なぜ道具にしたか（2026-11-27）:
   毎日その場で python を書いて測っていたら、**図が描いている値と別の値を測る事故**を
   起こした。直線の図は `pos`（CHOKU=True のときの直近重みづけ）で並ぶのに、
@@ -28,7 +31,7 @@
 結果ディレクトリは `kekka.py --json` が吐いた `r01.json` … `r12.json` を置いた場所。
 カードjsonは `syutuba.py` が吐いたもの（人気が空なら結果ページの人気で埋める）。
 """
-import sys, os, json, glob, collections, itertools
+import sys, os, json, glob, collections, itertools, contextlib
 import statistics as st
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -50,6 +53,29 @@ def rows_of(card, R, ven, choku):
         return [TZ.row_of(h, card[str(R)]['dist'], {}, ven) for h in card[str(R)]['horses']]
     finally:
         TZ.CHOKU = False
+
+
+def zu_meas(card, rs, R, ven, choku):
+    """**1鞍ぶん、図の並びと実際の通過順を突き合わせる**。`run()` と `joken()` の共通の口。
+
+    返すのは `(図の並び, 実際の列, 相対位置の辞書)`。
+      図の並び … `rows_of()`（＝`TZ.row_of()`）の `pos` で並べたもの。**図の横位置そのもの**
+      実際の列 … 結果jsonの `corner` の、1枚目なら**最初の**角・直線なら**最後の**角のグループ列
+      相対位置 … `i/(len-1)`（先頭0・最後方1）
+
+    ★ 2026-12-11 に `run()` の中から切り出した。**数え方を2つ持たないため**
+      ── `joken()` が別の数え方を書くと、ルール106（図と別の値を測る事故）を
+      こんどは検証スクリプトの中で繰り返すことになる。
+      切り出しただけで式は1つも変えていない（`--joken` を付けないときの出力はバイト単位で同じ）。"""
+    d = rs[R]
+    if not d.get('corner'):
+        return None
+    pp = sorted([r for r in rows_of(card, R, ven, choku) if r.get('pos') is not None],
+                key=lambda r: r['pos'])
+    if len(pp) < 2:
+        return None
+    seq = [u for g in d['corner'][-1 if choku else 0]['seq'] for u in g]
+    return pp, seq, {u: i / (len(seq) - 1) for i, u in enumerate(seq)}
 
 
 def load(resdir):
@@ -296,6 +322,187 @@ def nokori(rs, Rs):
                   % (R, ds, nm, pc, ub, c4 if c4 else '-', z, a if a else '-'))
 
 
+# ★★ 2026-12-11、**`--joken`**。ユーザーの指示 ── 手で python を書いて測るのをやめ、
+#   開催ぶんまとめて「**どの条件でずれが大きいか**」と「**口の効き目**」を
+#   **毎回同じ手順で**出す。ルール77（自己改善）の①そのもの。
+#
+#     python3 zu_kensho.py --joken --ven 船橋 --day <card.json> <結果dir> [--day ... ...]
+#
+#   出すもの
+#     ① **口の総当たり**（1枚目だけ）… 既定 / `--pos-soft β=0.4` / `--no-pos-trim` / 両方。
+#        物差しは **先頭的中・上位2頭・位置のずれ** の3つ（ルール143の表と同じ）。
+#        あわせて**既定と比べて図の1番目が入れ替わった鞍の一覧**・勝敗・**日ごとの先頭的中**。
+#     ② **条件別の位置のずれ**（既定の値で。1枚目と直線の両方）… 距離／図の帯／
+#        **今日と同じ地点の合う過去走の本数**／頭数。番手に直した値も添える。
+#     ③ **符号つきの偏り**（帯ごと）。プラスなら図が後ろに置きすぎ、マイナスなら前に置きすぎ。
+#
+#   ★★ **`--c4-bure` / `--c4-saki` は総当たりに入れられない**（CLAUDE.md ルール144）。
+#     どちらも効かせているのが `TZ.pos_c4b()` と `tenkai_zu.main()` の中で、
+#     **`row_of()` の戻り値には入らない**。ここで `TZ.C4_BURE = True` を立てても
+#     結果が1つも動かない（「効かなかった」ではなく「**測っていない**」）。
+#     この2つを測るときは `tenkai_zu.py` を口付きで実際に走らせ、出たHTMLから並びを読む。
+#   ★ **渡された日の分だけを集計する**（★★★ 最優先 ── 過去の開催に遡って測りに行かない）。
+#     回収率・的中率の期間比較や「平均と比べてz=」のような相対化は出さない。
+#   ★ 値はすべて `zu_meas()`（＝`TZ.row_of()`）経由（ルール106）。自前で pos を組み直さない。
+#
+#   ★★ **ずれは「図が馬を置いた横位置」で測る**（＝`i/(n-1)`。`TZ.rankify()` を通した値）。
+#     `row_of()` が返す `pos` **そのもの**ではない ── 図は `rankify()` で
+#     **pos の順位どおり等間隔**に置き直し、測った値は `pos0` に退避している。
+#     つまり `pos` は**図が描いていない値**で、これで測るのはルール106の事故にあたる。
+#
+#     2026-12-11 に突き合わせたところ、ルール143の表のずれ（既定0.2373／β0.4で0.2327／
+#     `--no-pos-trim` 0.2269／両方0.2231）は **4つとも生の `pos` で測った値**だった
+#     （船橋48鞍でこの道具と4桁まで一致する）。**図の横位置で測り直すと**
+#     **既定0.2310／β0.4で0.2261／`--no-pos-trim` 0.2302／両方0.2249。**
+#     先頭的中（12/48・15/48）と上位2頭（22/48・27/48）は**どちらの測り方でも同じ**
+#     （順番は `rankify()` で変わらないため）。
+#     ★ **結論が1つ変わる** ── `--no-pos-trim` 単独のずれは、生の pos では −0.0104 の改善だが
+#       **図の横位置では −0.0008＝実質動かない**。両方（β0.4つき）は
+#       どちらの測り方でも改善する（−0.0142／−0.0061）。
+#     ★ ルール145の条件別のずれ（船橋1500m 0.2881・中の帯 0.2593・合う走1本 0.2609）は、
+#       頭数（75頭・81頭）は一致するが**値はどの測り方からも出てこない**
+#       （1500mは 生pool 0.2774／生の鞍平均 0.2796／図の横位置 0.2659）。
+#       別の使い捨てスクリプトの値なので、**これからはこの道具の数字を使う。**
+KUCHI = [('既定', True, False), ('--pos-soft β=0.4', True, True),
+         ('--no-pos-trim', False, False), ('両方', False, True)]
+SOFT_B = 0.4
+AU = [(0, '0本（★代用）'), (1, '1本'), (2, '2本'), (3, '3本以上')]
+TOSU = [(0, 10, '10頭以下'), (11, 12, '11-12頭'), (13, 99, '13頭以上')]
+
+
+@contextlib.contextmanager
+def kuchi(trim, soft, b=SOFT_B):
+    """口を `TZ` のモジュール変数に立てて `row_of()` を呼び直す。**抜けるとき必ず元に戻す。**"""
+    o = (TZ.POS_TRIM, TZ.POS_SOFT, TZ.POS_SOFT_B)
+    TZ.POS_TRIM, TZ.POS_SOFT, TZ.POS_SOFT_B = trim, soft, b
+    try:
+        yield
+    finally:
+        TZ.POS_TRIM, TZ.POS_SOFT, TZ.POS_SOFT_B = o
+
+
+def au_n(card, R, ven, ub):
+    """その馬の「**今日と同じ地点の合う過去走**」の本数。
+
+    ★ `row_of()` の `runs` は **持ち走の合計**で、これではない（ルール142）。
+      12/8 の準備でこれを取り違えて一覧を誤って報告した。数えるのは `ncor()` の一致。"""
+    nt = TZ.ncor(ven, card[str(R)]['dist'])
+    if not nt:
+        return None
+    h = next((x for x in card[str(R)]['horses'] if x['ub'] == ub), None)
+    return sum(1 for p in ((h or {}).get('past') or [])
+               if TZ.ncor(p.get('venue'), p.get('dist'), p.get('tsuka')) == nt)
+
+
+def joken_meas(days, ven, trim, soft, choku=False):
+    """口を立てて、**渡された全日**を測る。鞍ごとに1件の辞書を返す。"""
+    out = []
+    with kuchi(trim, soft):
+        for lab, card, rs, Rs in days:
+            for R in Rs:
+                a = zu_meas(card, rs, R, ven, choku)
+                if not a:
+                    continue
+                pp, seq, rl = a
+                N = len(pp)
+                hs = []
+                for i, r in enumerate(pp):
+                    if r['ub'] not in rl:
+                        continue
+                    x = i / (N - 1)
+                    hs.append(dict(ub=r['ub'], x=x, jitsu=rl[r['ub']],
+                                   err=abs(x - rl[r['ub']]), sgn=x - rl[r['ub']],
+                                   band=next(nm for a2, b2, nm in BN if a2 <= x < b2),
+                                   au=au_n(card, R, ven, r['ub'])))
+                out.append(dict(day=lab, R=R, dist=rs[R]['dist'], n=N,
+                                saki=pp[0]['ub'], t2=[r['ub'] for r in pp[:2]],
+                                jitsu=seq[0], hs=hs))
+    return out
+
+
+def _ms(m):
+    n = len(m)
+    h = sum(1 for x in m if x['saki'] == x['jitsu'])
+    t = sum(1 for x in m if x['jitsu'] in x['t2'])
+    e = [v['err'] for x in m for v in x['hs']]
+    return n, h, t, (sum(e) / len(e) if e else 0)
+
+
+def joken_kuchi(days, ven):
+    """① 口の総当たり（1枚目だけ）。"""
+    ms = [(nm, joken_meas(days, ven, tr, sf)) for nm, tr, sf in KUCHI]
+    n = len(ms[0][1])
+    print('■ ① 口の総当たり（1枚目・%d鞍）' % n)
+    print('    %-20s %-12s %-12s %s' % ('口', '先頭的中', '上位2頭', 'ずれ'))
+    for nm, m in ms:
+        k, h, t, e = _ms(m)
+        print('    %-20s %2d/%-2d %5.1f%%  %2d/%-2d %5.1f%%  %.4f' % (
+            nm, h, k, 100 * h / k if k else 0, t, k, 100 * t / k if k else 0, e))
+    base = {(x['day'], x['R']): x for x in ms[0][1]}
+    for nm, m in ms[1:]:
+        ch = [(base[(x['day'], x['R'])], x) for x in m
+              if (x['day'], x['R']) in base and base[(x['day'], x['R'])]['saki'] != x['saki']]
+        w = sum(1 for b, x in ch if x['saki'] == x['jitsu'] and b['saki'] != b['jitsu'])
+        l = sum(1 for b, x in ch if b['saki'] == b['jitsu'] and x['saki'] != x['jitsu'])
+        print('  ◆ 既定 → %s … 図の1番目が入れ替わった鞍 %d鞍（先頭的中 %d勝%d敗）' % (
+            nm, len(ch), w, l))
+        for b, x in ch:
+            print('    %-5s %2dR %4dm  1番目 %2d→%2d  実際の1番手 %2d  %s→%s' % (
+                x['day'], x['R'], x['dist'], b['saki'], x['saki'], x['jitsu'],
+                '○' if b['saki'] == b['jitsu'] else '×',
+                '○' if x['saki'] == x['jitsu'] else '×'))
+    print('  ◆ 日ごとの先頭的中')
+    print('    %-6s %s' % ('日', '  '.join('%-14s' % nm for nm, _, _ in KUCHI)))
+    for lab, _c, _r, _R in days:
+        cl = []
+        for nm, m in ms:
+            g = [x for x in m if x['day'] == lab]
+            cl.append('%2d/%-2d        ' % (sum(1 for x in g if x['saki'] == x['jitsu']), len(g)))
+        print('    %-6s %s' % (lab, '  '.join(cl)))
+
+
+def joken_cond(days, ven):
+    """② 条件別の位置のずれ（**既定の値で**。1枚目と直線の両方）と ③ 符号つきの偏り。"""
+    tr, sf = KUCHI[0][1], KUCHI[0][2]
+    for cho, nm in ((False, '1枚目（最初の角）'), (True, '直線の図（4角）')):
+        m = joken_meas(days, ven, tr, sf, cho)
+        hs = [dict(v, dist=x['dist'], n=x['n']) for x in m for v in x['hs']]
+        if not hs:
+            continue
+        print('■ ② 条件別の位置のずれ … %s（%d鞍・のべ%d頭）  ぜんぶ ずれ %.4f  番手 %.2f' % (
+            nm, len(m), len(hs), sum(v['err'] for v in hs) / len(hs),
+            sum(v['err'] * (v['n'] - 1) for v in hs) / len(hs)))
+
+        def pr(ttl, gs):
+            print('    %s' % ttl)
+            for k, g in gs:
+                if not g:
+                    continue
+                e = sum(v['err'] for v in g) / len(g)
+                b = sum(v['err'] * (v['n'] - 1) for v in g) / len(g)
+                print('      %-14s %4d頭  ずれ %.4f  番手 %.2f' % (k, len(g), e, b))
+
+        pr('距離', [('%dm' % d, [v for v in hs if v['dist'] == d])
+                    for d in sorted({v['dist'] for v in hs})])
+        pr('図が置いた帯', [('%s3分の1' % b, [v for v in hs if v['band'] == b])
+                            for _a, _b, b in BN])
+        pr('合う過去走の本数', [(t, [v for v in hs
+                                     if v['au'] is not None and (v['au'] == k if k < 3 else v['au'] >= 3)])
+                                for k, t in AU] +
+           [('地点が不明', [v for v in hs if v['au'] is None])])
+        pr('頭数', [(t, [v for v in hs if a <= v['n'] <= b]) for a, b, t in TOSU])
+        print('    ③ 符号つきの偏り（＋は図が後ろに置きすぎ・−は前に置きすぎ）')
+        for _a, _b, b in BN:
+            g = [v for v in hs if v['band'] == b]
+            if g:
+                print('      %s3分の1       %4d頭  %+.4f' % (b, len(g), sum(v['sgn'] for v in g) / len(g)))
+
+
+def joken(days, ven):
+    joken_kuchi(days, ven)
+    joken_cond(days, ven)
+
+
 def run(card, rs, ven, Rs, lab, CY=None):
     if not Rs:
         return
@@ -380,22 +587,16 @@ def run(card, rs, ven, Rs, lab, CY=None):
     detail = []
     for R in Rs:
         d = rs[R]
-        if not d.get('corner'):
+        a1 = zu_meas(card, rs, R, ven, False)
+        a4 = zu_meas(card, rs, R, ven, True)
+        if not a1 or not a4:
             continue
-        p1 = sorted([r for r in rows_of(card, R, ven, False) if r.get('pos') is not None],
-                    key=lambda r: r['pos'])
-        p4 = sorted([r for r in rows_of(card, R, ven, True) if r.get('pos') is not None],
-                    key=lambda r: r['pos'])
-        if len(p1) < 2 or len(p4) < 2:
-            continue
-        f = [u for g in d['corner'][0]['seq'] for u in g]
-        l = [u for g in d['corner'][-1]['seq'] for u in g]
+        p1, f, r1 = a1
+        p4, l, r4 = a4
         n2 += 1
         ok1 = p1[0]['ub'] == f[0]; ok2 = p4[0]['ub'] == l[0]
         h1 += ok1; h2 += ok2
         t1 += f[0] in (p1[0]['ub'], p1[1]['ub'])
-        r1 = {u: i / (len(f) - 1) for i, u in enumerate(f)}
-        r4 = {u: i / (len(l) - 1) for i, u in enumerate(l)}
         for i, r in enumerate(p1):
             if r['ub'] in r1:
                 e1.append(abs(i / (len(p1) - 1) - r1[r['ub']]))
@@ -443,13 +644,51 @@ def run(card, rs, ven, Rs, lab, CY=None):
         print('  ■ 1番人気  勝ち%d・3着内%d（%d鞍）' % (w1, i3, nn))
 
 
+def daylab(rs, Rs, cardp):
+    """日の見出し。結果jsonの `date`（2026-12-07）から `12/7` を作る。無ければファイル名。"""
+    d = (rs[Rs[0]].get('date') or '') if Rs else ''
+    p = d.split('-')
+    return '%d/%d' % (int(p[1]), int(p[2])) if len(p) == 3 else os.path.basename(cardp)
+
+
+def load_day(cardp, resdir):
+    card = json.load(open(os.path.expanduser(cardp)))
+    rs = load(os.path.expanduser(resdir))
+    Rs = sorted(rs)
+    return daylab(rs, Rs, cardp), card, rs, Rs
+
+
 def main():
     a = sys.argv[1:]
+    ven = a[a.index('--ven') + 1] if '--ven' in a else '大井'
+    # ★ `--joken` は `--day <card> <結果dir>` を**何回でも**取れる（渡された全日をひとまとめに）。
+    #   位置引数（card, resdir）での従来の呼び方はそのまま効く。
+    dd = [(a[i + 1], a[i + 2]) for i in range(len(a) - 2) if a[i] == '--day']
+    if '--joken' in a:
+        if not dd:                      # `--joken <card> <結果dir>` の1日だけでも受ける
+            pos, i = [], 0
+            while i < len(a):
+                if a[i] == '--day':
+                    i += 3
+                elif a[i] in ('--ven', '--cy'):
+                    i += 2
+                elif a[i].startswith('-'):
+                    i += 1
+                else:
+                    pos.append(a[i]); i += 1
+            if len(pos) >= 2:
+                dd = [(pos[0], pos[1])]
+        days = [load_day(c, r) for c, r in dd]
+        days = [d for d in days if d[3]]
+        if not days:
+            print('--joken には --day <card.json> <結果ディレクトリ> が要る')
+            return
+        joken(days, ven)
+        return
     if len(a) < 2:
         print(__doc__)
         return
     cardp, resdir = a[0], a[1]
-    ven = a[a.index('--ven') + 1] if '--ven' in a else '大井'
     card = json.load(open(os.path.expanduser(cardp)))
     rs = load(os.path.expanduser(resdir))
     Rs = sorted(rs)
