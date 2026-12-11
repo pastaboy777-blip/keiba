@@ -31,6 +31,8 @@ kensho(翌日)
   3. 下書き → notes/live/YYYYMMDD_jra_kensho.md。既にあれば上書きせず notes/live/YYYYMMDD_jra_kensho_shita.md
      (--out で行き先を決める)。自動で書くのは 鞍ごとの1〜3着・集計・場芝ダのまとめ・赤白だけ。
      「外したところ・読み違い」「次に向けて」は人が書く欄として空けておく
+  4. jra_zure.py --date D --place <場>   予想の並び(1角・4角)と実際の並びのずれの表を、下書きの「外したところ」の前に足す。
+                                         見るのはこの日だけ。--zure-nashi で足さない(前の下書きとバイト一致)
 
 共通
   --dry-run  何を呼ぶかだけ表示(ネットに出ない・ファイルを書かない)
@@ -567,7 +569,14 @@ def kensho(a) -> None:
     dst = Path(a.out) if a.out else NOTES / f"{ymd}_jra_kensho.md"
     if not a.out and dst.exists():
         dst = NOTES / f"{ymd}_jra_kensho_shita.md"
+    zure_cmd = None
+    if not a.zure_nashi:   # 予想の並びと実際の並びのずれ(scripts/jra_zure.py)。--zure-nashi で前のとおり足さない
+        zure_cmd = [PY, str(S / "jra_zure.py"), "--date", D, "--data", str(JRA / "races.jsonl")] \
+            + (["--place", ",".join(places)] if places and places != ["<朝の場>"] else []) \
+            + (["--zenso-mae"] if a.zenso_mae else [])
     if a.dry_run:
+        if zure_cmd:
+            run(zure_cmd + ["--out", "<一時ファイル>"], True)
         print(f"\n(下書き → {dst}。既にある notes/live/{ymd}_jra_kensho.md は上書きしない)")
         return
     rows = parse_hyo(out)
@@ -585,12 +594,28 @@ def kensho(a) -> None:
         ["", "## 場芝ダのまとめ（自動）", ""] + [f"- {x}" for x in shukei(rows)[2:]] + \
         ["", "## 赤・白（marks の nerai）", ""] + [f"- {x}" for x in summ] + ([""] + lines if lines else []) + \
         ["", "## 外したところと読み違い（人が書く）", "", "1. ", "", "## 次に向けて（1日分の気づき。仕組みにはまだ入れない）", "", "- ", ""]
+    if zure_cmd:
+        md = add_zure(md, zure_cmd)
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_text("\n".join(md), encoding="utf-8")
     print("\n== 集計 ==")
     for x in shukei(rows) + summ:
         print("  " + x)
     print(f"\n下書き → {dst.relative_to(ROOT) if dst.is_relative_to(ROOT) else dst}")
+
+
+def add_zure(md: list[str], zure_cmd: list[str]) -> list[str]:
+    """jra_zure.py の表を「外したところと読み違い」の前に差し込む。止まったら1行だけ書いて続ける(下書きは止めない)。"""
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        tmp = Path(td) / "zure.md"
+        rc, _ = run(zure_cmd + ["--out", str(tmp)], False, check=False)
+        body = tmp.read_text(encoding="utf-8").rstrip("\n").split("\n") if rc == 0 and tmp.exists() else \
+            ["## 予想の並びと実際の並びのずれ", "", f"- jra_zure.py が止まった(終了コード {rc})。表は入れていない"]
+    md = list(md)
+    md[2] = md[2].replace("「赤・白」まで。", "「赤・白」「予想の並びと実際の並びのずれ」まで。")
+    i = md.index("## 外したところと読み違い（人が書く）")
+    return md[:i] + body + [""] + md[i:]
 
 
 def main() -> None:
@@ -606,6 +631,8 @@ def main() -> None:
     ap.add_argument("--no-kb", action="store_true", help="zenjitsu: 競馬ブックを取らない")
     ap.add_argument("--zenso-mae", action="store_true", help="展開図を --zenso-mae で作る(前走前の寄せ。既定はオフ)")
     ap.add_argument("--sokuhou-nokosu", action="store_true", help="jra_today.py に --sokuhou-nokosu を渡す(速報のまま入った鞍を取り直さない。前のとおり)")
+    ap.add_argument("--zure-nashi", action="store_true",
+                    help="kensho: 予想の並びと実際の並びのずれの表(jra_zure.py)を下書きに足さない(前の下書きとバイト一致)")
     ap.add_argument("--out", help="kensho: 下書きの行き先(既定 notes/live/YYYYMMDD_jra_kensho.md、既にあれば _shita.md)")
     a = ap.parse_args()
     try:
