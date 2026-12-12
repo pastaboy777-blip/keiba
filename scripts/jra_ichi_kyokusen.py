@@ -6,6 +6,13 @@
     python3 scripts/jra_ichi_kyokusen.py --race-id 202607040311 --png --gif --out /tmp/ichi
     # その日の平地全鞍: 検算表・場芝ダごとの区間・鞍ごとの1行・外回しのロス・赤白の負け方
     python3 scripts/jra_ichi_kyokusen.py --day 2026-12-12 --png-r 10,11,12 --gif-r 中京11,阪神11,中山12 --out /tmp/ichi
+    # 勾配なし/ありの検算を並べる・勾配を入れない(前とバイト一致)
+    python3 scripts/jra_ichi_kyokusen.py --day 2026-12-12 --koubai-hikaku
+    python3 scripts/jra_ichi_kyokusen.py --day 2026-12-12 --koubai-nashi
+    # 映像の速度表示(手で読んだもの。CSV: race_id,秒,kmh,勾配,先頭馬番)と先頭の曲線を照合
+    python3 scripts/jra_ichi_kyokusen.py --eizo eizo.csv
+    ※ 勾配(KOUBAI): 直線の坂と3〜4角の下りの仮の表。先頭の曲線は200mの中で坂ほど遅く、
+      各馬の遅れは実測点のあいだで坂ほど大きく増える形に寄せる(実測点の値は変えない)。
     ※ 実測は 600m・残り600m・ゴールの3点だけ。--day の判定はこの2区間(600→残り600・残り600→ゴール)で行い、
       直線の前半/後半(曲線のならし)は参考の数字にとどめる。
 
@@ -90,6 +97,76 @@ COURSE_DIM = {
     ("阪神", "芝", "内"): (1689.0, 356.5, 20), ("阪神", "芝", "外"): (2089.0, 473.6, 20),
     ("阪神", "ダ", ""): (1517.6, 352.7, 20),
 }
+# コースの勾配(%)。(場, 芝ダ, 内外) → [(ゴールまでの距離 始, 終, 勾配%)]。+ が上り(ゴールへ向かって)。
+#   一般に知られている「直線の坂」と「3〜4角の下り」だけを置いた仮の表。それ以外の区間は 0 とした
+#   (1〜2角・向正面の上り下りは材料が無いので載せない。1周で高低差が0に戻るようにはしていない)。
+#   根拠(JRA のコース紹介などでよく引かれる数字。区間の端は丸めた):
+#     中山芝   … ゴール前約180m〜70m に高低差約2.2m の急坂(最大勾配2.24%)。3角〜4角〜直線入口は下り。
+#     中山ダ   … ゴール前約180m〜60m に高低差約2.2m の坂(芝と同じ並び。ダは少し緩い扱い)。3〜4角は下り。
+#     阪神芝   … ゴール前約200m〜80m に高低差約1.8m の坂。外回りは3角から4角にかけて長い下り
+#                (12/12 リゲルS の映像の勾配表示「4角〜直線入口で −1%」とも合わせた)。内回りの下りは短め。
+#     阪神ダ   … ゴール前約200m〜80m に高低差約1.6m の坂。3〜4角は緩い下り。
+#     中京芝   … ゴール前約340m〜240m(直線入口付近)に高低差約2.0m の急坂。3〜4角はスパイラルで下り。
+#     中京ダ   … ゴール前約380m〜220m に高低差約1.8m の坂。3〜4角は下り。
+KOUBAI = {
+    ("中山", "芝", "内"): [(70, 180, 2.0), (180, 520, -0.8)],
+    ("中山", "芝", "外"): [(70, 180, 2.0), (180, 640, -0.8)],
+    ("中山", "ダ", ""): [(60, 180, 1.6), (180, 480, -0.6)],
+    ("阪神", "芝", "外"): [(80, 200, 1.5), (250, 700, -1.0), (700, 900, -0.4)],
+    ("阪神", "芝", "内"): [(80, 200, 1.5), (250, 600, -0.6)],
+    ("阪神", "ダ", ""): [(80, 200, 1.3), (250, 550, -0.5)],
+    ("中京", "芝", ""): [(240, 340, 2.0), (340, 750, -0.7)],
+    ("中京", "ダ", ""): [(220, 380, 1.1), (380, 700, -0.6)],
+}
+USE_KOUBAI = True     # --koubai-nashi で False(前と同じ曲線)
+KOUBAI_LAG = 0.25     # 先頭からの遅れの増え方: 勾配1%あたり ×(1+0.25)。坂では差が開き、下りでは縮む(仮置き)
+KOUBAI_TIME = 0.02    # 先頭の曲線: 200m の中で勾配1%あたり 2% だけ1mあたりの時間を増やす
+#   (リゲルSの映像で坂 +2% が 57.5km/h、坂上 0% が 59.5km/h。約3.4%遅い → 1%あたり約2%)
+
+
+def koubai_at(key, D, x, L):
+    """スタートから x m の地点の勾配(%)。ゴールまでの距離を1周で折り返して表を引く。"""
+    tbl = KOUBAI.get(key)
+    if not tbl:
+        return 0.0
+    rem = (D - x) % L if D - x > L else D - x
+    for a, b, g in tbl:
+        if a <= rem < b:
+            return g
+    return 0.0
+
+
+def redistribute(vals, xg, a, b, f):
+    """[a,b] の両端の値を保ったまま、区間の中の増え方を重み f(各m) に比例させる。"""
+    ia, ib = int(a), int(b)
+    if ib - ia < 2:
+        return vals
+    seg_f = f[ia:ib]
+    if np.allclose(seg_f, 1.0):
+        return vals
+    wf = np.concatenate([[0.0], np.cumsum(seg_f)])
+    wf = wf / wf[-1]
+    wl = np.linspace(0.0, 1.0, ib - ia + 1)
+    out = vals.copy()
+    out[ia:ib + 1] = vals[ia:ib + 1] + (vals[ib] - vals[ia]) * (wf - wl)
+    return out
+
+
+class TrefKoubai:
+    """先頭の曲線に、200m の中の勾配の形を入れたもの(区間の端の時刻は変えない)。"""
+    def __init__(self, base, xs, D, g):
+        self.base = base
+        self.xg = np.arange(0, D + 1, 1.0)
+        v = base(self.xg)
+        f = np.maximum(0.3, 1 + KOUBAI_TIME * g)
+        for a, b in zip(xs[:-1], xs[1:]):
+            v = redistribute(v, self.xg, a, b, f)
+        self.v = v
+
+    def __call__(self, x):
+        return np.interp(x, self.xg, self.v)
+
+
 # 通過順を取る地点(カーブの中の位置。0=入口・1=出口)。1角=1〜2角のカーブの 0.3、2角=0.75、
 # 3角=3〜4角のカーブの 0.25、4角=0.7。中京芝2000 なら 1角440m・2角629m・3角1272m・4角1461m
 CORNER_FRAC = {1: 0.30, 2: 0.75, 3: 0.25, 4: 0.70}
@@ -225,6 +302,11 @@ class Kyokusen:
         if self.D % 200:   # 端数のある距離は最初の区間が短い
             xs = np.concatenate([[0.0], xs[1:] - (200 - self.D % 200)])
         self.Tref = PchipInterpolator(xs, cum)
+        self.koubai = None
+        if USE_KOUBAI and course_key(race) in KOUBAI:
+            key, L = course_key(race), COURSE_DIM[course_key(race)][0]
+            self.koubai = np.array([koubai_at(key, self.D, x, L) for x in np.arange(0, self.D + 1, 1.0)])
+            self.Tref = TrefKoubai(self.Tref, xs, self.D, self.koubai)
         self.res = sorted([r for r in race["result"] if r.get("finish_pos") and r.get("time")],
                           key=lambda r: r["finish_pos"])
         self.sei = sei
@@ -314,6 +396,15 @@ class Kyokusen:
         self.xg = np.arange(0, D + 1, 1.0)
         tr = self.Tref(self.xg)
         self.tg = {b: tr + np.interp(self.xg, X, self.d[b]) for b in self.horses}
+        if self.koubai is not None:
+            # 実測点のあいだの遅れの増え方を、勾配に比例して寄せる(坂で差が開き、下りで縮む)
+            f = np.maximum(0.3, 1 + KOUBAI_LAG * self.koubai)
+            for b in self.horses:
+                dg = self.tg[b] - tr
+                xm = sorted(meas[b])
+                for a0, b0 in zip(xm[:-1], xm[1:]):
+                    dg = redistribute(dg, self.xg, a0, b0, f)
+                self.tg[b] = tr + dg
         for b in self.horses:   # 単調性の保険
             self.tg[b] = np.maximum.accumulate(self.tg[b] + 1e-9 * self.xg)
 
@@ -624,6 +715,100 @@ def make_loss_kind(K, A, b):
     return tags, rel, rr
 
 
+def parse_byo(v):
+    """映像の時刻 '1:09' / '1:32.4' / '69' → 秒。"""
+    v = v.strip()
+    if ":" in v:
+        m, sec = v.split(":", 1)
+        return int(m) * 60 + float(sec)
+    return float(v)
+
+
+def load_eizo(path):
+    """CSV(race_id,秒,kmh,勾配,先頭馬番)。見出し行・空欄可。→ {race_id: [dict]}"""
+    out = {}
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        c = [x.strip() for x in line.split(",")]
+        if c[0] in ("race_id", "レースID"):
+            continue
+        c += [""] * (5 - len(c))
+        out.setdefault(c[0], []).append({
+            "byo": parse_byo(c[1]), "byo_s": c[1], "kmh": float(c[2]) if c[2] else None,
+            "koubai": float(c[3].replace("%", "")) if c[3] else None, "sento": int(c[4]) if c[4] else None})
+    return out
+
+
+def eizo_table(K, rows):
+    """映像の速度表示(先頭馬の速度と推定)を、曲線上の先頭の速度と並べる。"""
+    key, L = K.pts["key"], K.pts["L"]
+    lines = ["■ 映像の速度表示との照合(映像の速度は先頭馬のものと推定。確かめられていない)",
+             "  映像の時刻は発走からの秒とみなした(ゴールの時刻 ≒ 勝ち時計で確かめる)。",
+             "  時刻   先頭の地点 残り  映像km/h(推定) 曲線先頭km/h  差   ラップ由来km/h  映像勾配 表の勾配  先頭(映像→曲線)"]
+    for r in rows:
+        t = r["byo"]
+        sn = K.snap_t(t)
+        lead, _, x = sn[0]
+        xx = min(x, K.D)
+        v = K.v_t(lead, t) * 3.6
+        x1, x2 = max(0.0, xx - 10), min(float(K.D), xx + 10)
+        vr = (x2 - x1) / (float(K.Tref(x2)) - float(K.Tref(x1))) * 3.6
+        g = koubai_at(key, K.D, xx, L)
+        if r["sento"]:
+            # 曲線上の先頭との差(m)も出す
+            gap = x - K.x_at(r["sento"], t)
+            chk = "%d→%d %s" % (r["sento"], lead, "一致" if r["sento"] == lead else "ちがう(%dは先頭から%.1fm)" % (r["sento"], gap))
+        else:
+            chk = "—→%d" % lead
+        lines.append("  %-6s %6.0fm %5.0fm   %5s        %5.1f    %+5.1f     %5.1f        %5s   %+5.1f%%   %s" % (
+            r["byo_s"], xx, K.D - xx, "%.1f" % r["kmh"] if r["kmh"] is not None else "—", v,
+            (r["kmh"] - v) if r["kmh"] is not None else float("nan"), vr,
+            "%+.1f%%" % r["koubai"] if r["koubai"] is not None else "—", g, chk))
+    return "\n".join(lines)
+
+
+def koubai_hikaku(a):
+    """--day と同じ鞍で、勾配なし/ありの検算(各角の一致率・上り/前半の誤差)を並べる。"""
+    global USE_KOUBAI
+    races = [json.loads(l) for l in open(a.data, encoding="utf-8")]
+    races = sorted([d for d in races if d.get("date") == a.day and d.get("surface") in ("芝", "ダ") and d.get("lap")],
+                   key=lambda d: (d["place"], d["race_id"]))
+    print("■ 勾配なし → 勾配あり(各角の2頭組の一致率。* は勾配の表があるコース)")
+    tot = {False: [0, 0, 0, 0], True: [0, 0, 0, 0]}
+    for d in races:
+        sp = Path(a.raw) / ("seiseki_%s.html" % d["kb_id"])
+        sei = parse_seiseki(sp) if sp.exists() else {}
+        row = {}
+        for use in (False, True):
+            USE_KOUBAI = use
+            try:
+                K = Kyokusen(d, sei)
+            except ValueError:
+                row = None
+                break
+            row[use] = kensho_nums(K)
+            cs = row[use]["corners"]
+            last = max(cs)
+            tot[use][0] += cs[last]["ok"]
+            tot[use][1] += cs[last]["tot"]
+            tot[use][2] += sum(c["ok"] for c in cs.values())
+            tot[use][3] += sum(c["tot"] for c in cs.values())
+        USE_KOUBAI = True
+        if not row:
+            continue
+        cs0, cs1 = row[False]["corners"], row[True]["corners"]
+        print("  %s%2dR %s%-4d%s  %s   ゴール %s 上り誤差 %.2f 前半誤差 %.2f" % (
+            d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"], "*" if course_key(d) in KOUBAI else " ",
+            "  ".join("%d角 %5.1f→%5.1f" % (cn, 100 * cs0[cn]["rate"], 100 * cs1[cn]["rate"]) for cn in cs0),
+            "一致" if row[True]["goal_ok"] else "ずれ", row[True]["ag_err"] or 0, row[True]["z3_err"] or 0))
+    for use in (False, True):
+        t = tot[use]
+        print("  %s: 最後の角 %d/%d = %.1f%%  全部の角 %d/%d = %.1f%%" % (
+            "勾配あり" if use else "勾配なし", t[0], t[1], 100 * t[0] / t[1], t[2], t[3], 100 * t[2] / t[3]))
+
+
 def run_day(a):
     races = []
     for line in open(a.data, encoding="utf-8"):
@@ -893,6 +1078,9 @@ def main():
     ap.add_argument("--speed", action="store_true", help="区間の平均速度表")
     ap.add_argument("--no-kensho", action="store_true")
     ap.add_argument("--corner-all", action="store_true", help="実測点の近くのコーナーも曲線を作る点に使う")
+    ap.add_argument("--koubai-nashi", action="store_true", help="勾配を入れない(前と同じ曲線)")
+    ap.add_argument("--koubai-hikaku", action="store_true", help="--day で勾配なし/ありの検算を並べる")
+    ap.add_argument("--eizo", help="映像の速度表示(CSV: race_id,秒,kmh,勾配,先頭馬番)と先頭の曲線を照合")
     ap.add_argument("--png", action="store_true")
     ap.add_argument("--gif", action="store_true")
     ap.add_argument("--out", default="ichi")
@@ -901,6 +1089,27 @@ def main():
     ap.add_argument("--png-r", default="", help="--day で隊列の図を作る R(例 10,11,12)")
     ap.add_argument("--gif-r", default="", help="--day でアニメも作る 場R(例 中京11,阪神11,中山12)")
     a = ap.parse_args()
+    global CORNER_NEAR, USE_KOUBAI
+    if a.corner_all:
+        CORNER_NEAR = 0.0
+    if a.koubai_nashi:
+        USE_KOUBAI = False
+    if a.eizo:
+        ez = load_eizo(a.eizo)
+        for rid, rows in ez.items():
+            if a.race_id and rid != a.race_id:
+                continue
+            race = load_race(a.data, rid)
+            sp = Path(a.raw) / ("seiseki_%s.html" % race["kb_id"])
+            K = Kyokusen(race, parse_seiseki(sp) if sp.exists() else {})
+            print("%s %s%dR %s %s%d  勾配%s" % (race["date"], race["place"], int(rid[-2:]), race["name"], race["surface"],
+                                             race["distance"], "あり" if K.koubai is not None else "なし"))
+            print(eizo_table(K, rows))
+            print()
+        return
+    if a.day and a.koubai_hikaku:
+        koubai_hikaku(a)
+        return
     if a.day:
         KS = run_day(a)
         pr = {int(x) for x in a.png_r.split(",") if x}
@@ -921,9 +1130,6 @@ def main():
     sei = parse_seiseki(sei_path) if sei_path.exists() else {}
     if not sei:
         print("※ 成績HTMLが無い: 前半3F・上り3F・4角位置なし", file=sys.stderr)
-    global CORNER_NEAR
-    if a.corner_all:
-        CORNER_NEAR = 0.0
     K = Kyokusen(race, sei)
     print("%s %s%dR %s %s%d  ラップ %s" % (race["date"], race["place"], int(race["race_id"][-2:]), race["name"],
                                         race["surface"], race["distance"], " ".join(map(str, race["lap"]))))
