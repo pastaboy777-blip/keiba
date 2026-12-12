@@ -4,6 +4,8 @@
     python3 scripts/kb_jra_harvest.py --date 2026-12-12 --shutuba-only  # 出馬表だけ
     python3 scripts/kb_jra_harvest.py --date 2026-12-12 --seiseki 中京11  # その鞍の出走馬の過去走のレース成績(全頭)を補う
     python3 scripts/kb_jra_harvest.py --date 2026-12-12 --build-only    # ネットに出ず、raw の HTML だけで作り直す
+    python3 scripts/kb_jra_harvest.py --date 2026-12-12 --kekka         # 当日: 発走から15分たった鞍の結果(成績ページ)を races.jsonl に足す(出馬表・馬ページは取らない)
+    python3 scripts/kb_jra_harvest.py --date 2026-12-12 --kekka 中山5   # 当日: その鞍だけ
 
 出力(下流 jra_morning.py / jra_tenkai_zu.py / jra_nerai.py がそのまま読む形)
   data/jra/shutuba_YYYYMMDD.jsonl   1行1鞍。jra_shutuba.py と同じキー(result は着順なし)
@@ -531,6 +533,99 @@ def parse_seiseki(h: str, base: dict) -> dict | None:
     return d
 
 
+def kb_corner_to_jra(s: str) -> str:
+    """競馬ブックの通過順 '3.10-(5.12)4.6(2.8)9' → JRA の表記 '3,10-(5,12),4,6,(2,8),9'
+    (.=詰まっている → ,  区切りなしの隣接 → ,  -・= はそのまま。括弧の中の . は ,)。"""
+    s = nfkc(s).replace(" ", "").replace("*", "")
+    out, first = [], True
+    for m in re.finditer(r"([.\-=]*)(\([^)]*\)|\d+)", s):
+        sep, tok = m.group(1), m.group(2)
+        if not first:
+            out.append("=" if "=" in sep else ("-" if "-" in sep else ","))
+        first = False
+        out.append("(" + ",".join(re.findall(r"\d+", tok)) + ")" if tok.startswith("(") else tok)
+    return "".join(out)
+
+
+def parse_kekka_extra(h: str) -> dict:
+    """当日の成績ページの本文から 通過順(1〜4角)・ラップ・馬場(芝/ダ)を拾う(--kekka 用)。"""
+    t = nfkc(txt(h))
+    corners = {}
+    for m in re.finditer(r"([1-4])\s*角\s*([\d.\-=()*]+)", t):
+        corners.setdefault(m.group(1), kb_corner_to_jra(m.group(2)))
+    lap = []
+    m = re.search(r"ラップタイム((?:\s*\d+m)+)((?:\s*\d+\.\d)+)", t)
+    if m:
+        lap = [float(x) for x in re.findall(r"\d+\.\d", m.group(2))]
+    baba = None
+    mb = re.search(r"(?:芝|ダート?)\s*[:：]?\s*(良|稍重|稍|重|不良|不)", t)
+    if mb:
+        baba = mb.group(1)[0]
+    return {"corners": corners, "lap": lap, "baba": baba}
+
+
+def kekka_main(a, D: str, ymd: str, log, off: bool):
+    """--kekka: 当日の終わった鞍の結果(/cyuou/seiseki/<当日の kb_id>)を取り、races.jsonl に足す。
+    対象は出馬表(data/jra/shutuba_YYYYMMDD.jsonl。ネットに出ない)の鞍のうち、発走から --kekka-ato 分たった鞍
+    (タグ「中山5」や R「5」を書けばそれだけ)。取り込み済み(source=keibabook seiseki)の鞍は飛ばす。
+    まだ確定していないページ(着順が読めない)はキャッシュを消して飛ばす(次の実行で取り直せる)。"""
+    spath = JRA / f"shutuba_{ymd}.jsonl"
+    sh = [json.loads(l) for l in spath.open(encoding="utf-8") if l.strip()]
+    morning = {}
+    mp = JRA / f"morning_{ymd}.json"
+    if mp.exists():
+        morning = json.loads(mp.read_text(encoding="utf-8")).get("places", {})
+    now = dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
+    want = set(a.kekka)
+    rows = load_races()
+    got = []
+    for d in sorted(sh, key=lambda d: (d.get("start") or "", d["race_id"])):
+        rno = int(d["race_id"][-2:])
+        tag = f"{d['place']}{rno}"
+        if want and tag not in want and str(rno) not in want:
+            continue
+        if not want:
+            hm = re.match(r"(\d+):(\d+)", d.get("start") or "")
+            if not hm or now < now.replace(hour=int(hm.group(1)), minute=int(hm.group(2)), second=0) + dt.timedelta(minutes=a.kekka_ato):
+                continue
+        if rows.get(d["race_id"], {}).get("source") == "keibabook seiseki":
+            continue
+        kid = d.get("kb_id")
+        cache = RAW / f"seiseki_{kid}.html"
+        h = fetch(f"/cyuou/seiseki/{kid}", cache, offline=off)
+        if not h:
+            log(f"  {tag}R 成績ページなし")
+            continue
+        base = {k: v for k, v in d.items() if k != "result"}
+        base.update({"result": [], "lap": [], "corners": {}, "payouts": {}})
+        nd = parse_seiseki(h, base)
+        if not nd:
+            log(f"  {tag}R まだ着順が読めない(確定前?) → キャッシュを消して飛ばす")
+            if cache.exists():
+                cache.unlink()
+            continue
+        ex = parse_kekka_extra(h)
+        nd["corners"] = ex["corners"]
+        if ex["corners"] and not any(x["corner_pos"] for x in nd["result"]):
+            # 速報の段階では各馬の通過順の欄が空(コーナー通過順の文字列はある)。文字列の並びの順で埋める
+            ck = sorted(ex["corners"], key=int)
+            seq = {c: [int(u) for u in re.findall(r"\d+", ex["corners"][c])] for c in ck}
+            for x in nd["result"]:
+                x["corner_pos"] = [seq[c].index(x["umaban"]) + 1 for c in ck if x["umaban"] in seq[c]]
+            nd["corner_pos_from_str"] = True
+        if ex["lap"]:
+            nd["lap"] = ex["lap"]
+        mo = morning.get(d["place"], {})
+        nd["baba"] = ex["baba"] or (mo.get("turf") if d["surface"] == "芝" else mo.get("dirt")) or nd.get("baba")
+        rows[d["race_id"]] = nd
+        got.append(tag)
+        top = " ".join(f"{x['finish_pos']}着{x['umaban']}" for x in nd["result"][:3])
+        log(f"  {tag}R {d['surface']}{d['distance']} {len(nd['result'])}頭 {top} 4角 {nd['corners'].get('4', '-')} ラップ{len(nd['lap'])} 馬場{nd['baba']}")
+        save_races(rows)
+    save_races(rows)
+    log(f"当日の結果 {len(got)}鞍 取り込み: {' '.join(got)}")
+
+
 # ────────────────────────── 読み書き ──────────────────────────
 def load_races() -> dict:
     p = JRA / "races.jsonl"
@@ -567,6 +662,10 @@ def main():
                     help="地方・海外の走を races.jsonl に入れない(2026-12-12 朝までの形。既に入っている地方・海外の行も外す)")
     ap.add_argument("--seiseki", nargs="*", default=None, help="例: 中京11 阪神11。その鞍の出走馬の過去走のレース成績を全頭で補う")
     ap.add_argument("--seiseki-recent", type=int, default=5, help="--seiseki で補う走(各馬の近N走)")
+    ap.add_argument("--kekka", nargs="*", default=None,
+                    help="当日の終わった鞍の結果を成績ページから races.jsonl に足す(出馬表・馬ページは取らない)。"
+                         "例: --kekka(発走から --kekka-ato 分たった全鞍) / --kekka 中山5 阪神5。付けなければ前のとおり")
+    ap.add_argument("--kekka-ato", type=int, default=15, help="--kekka: 発走から何分たった鞍を取るか")
     a = ap.parse_args()
     CHIHOU_NASHI[0] = a.chihou_nashi
     if not CONF.exists() and not a.build_only:
@@ -584,6 +683,14 @@ def main():
     t0 = time.time()
     log = lambda s: print(f"[{time.strftime('%H:%M:%S')} 経過{(time.time() - t0) / 60:.1f}分 req{NREQ[0]}] {s}", flush=True)  # noqa: E731
     off = a.build_only
+    if a.kekka is not None:
+        try:
+            kekka_main(a, D, ymd, log, off)
+            log("KB_HARVEST_DONE")
+        except Stop as e:
+            log(f"止めました: {e}  (やり直していない。同じコマンドで続きから)")
+            sys.exit(2)
+        return
     try:
         races, c2p = nittei(ymd, offline=off)
         log(f"{D}: 場コード " + " ".join(f"{k}={v}" for k, v in sorted(c2p.items())) + f" / {len(races)}鞍")

@@ -1011,7 +1011,9 @@ def _today_line(fc):
     fr = "前" if td["front"] >= td["front0"] + 0.15 else ("差し" if td["front"] <= td["front0"] - 0.15 else "")
     ln = (getattr(fc, "lane", None) or (None,))[0] or ""
     sig = "・".join(x for x in ((fr + "が来ている") if fr else "", (ln + "が来ている") if ln else "") if x)
-    out_txt = ("外%d%%(ふだん%d%%)" % (td["out"] * 100, td["out0"] * 100)) if td["out"] is not None else ""
+    # ふだんの内外(out0)は過去の鞍に4角の通過順の文字列が無いと None(競馬ブックから組んだ races.jsonl)。そのときは今日の分だけ出す
+    out_txt = (("外%d%%(ふだん%d%%)" % (td["out"] * 100, td["out0"] * 100)) if td["out0"] is not None
+               else ("外%d%%" % (td["out"] * 100))) if td["out"] is not None else ""
     return ('<div class="lanebias">今日ここまで%d鞍の3着内: 4角で前1/3から%d%%(ふだん%d%%)・%s%s</div>'
             % (td["races"], td["front"] * 100, td["front0"] * 100, out_txt,
                (" → <b>%s</b>" % sig) if sig else " → 偏りなし"))
