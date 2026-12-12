@@ -62,6 +62,10 @@ WAIT = 5.5
 PLACES = ["札幌", "函館", "福島", "新潟", "東京", "中山", "中京", "京都", "阪神", "小倉"]
 JCODE = {"札幌": "01", "函館": "02", "福島": "03", "新潟": "04", "東京": "05",
          "中山": "06", "中京": "07", "京都": "08", "阪神": "09", "小倉": "10"}
+# 地方・海外の走の race_id 用の場コード(年4+場2+月日4+R2 の12桁。JRA の 01〜10 と重ならない)。--chihou-nashi で入れない
+CHIHOU = ["門別", "帯広", "盛岡", "水沢", "浦和", "船橋", "大井", "川崎", "金沢", "笠松", "名古屋", "園田", "姫路", "高知", "佐賀"]
+CHIHOU_CODE = {p: f"{30 + i}" for i, p in enumerate(CHIHOU)}
+CHIHOU_NASHI = [False]
 CIR = {c: i + 1 for i, c in enumerate("①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳")}
 NREQ = [0]
 
@@ -270,6 +274,14 @@ def parse_kanzen(h: str, umacd: str) -> list[dict]:
         mp = re.match(r"(\d+)回(\S+?)(\d+)日目(\d+)R\((.*?)\s*(\d{3,4})m\)", head)
         r["place"] = mp.group(2) if mp and mp.group(2) in JCODE else None
         r["head"] = head
+        r["ext"] = None
+        if not r["place"]:   # 地方「大井12R(ダート・右外 1400m)」/ 海外「韓国(ダート・左 1200m)」
+            me_ = re.match(r"(\S+?)(\d+)R\(", head)
+            mo_ = re.match(r"([^\d(]+)\(", head)
+            if me_ and me_.group(1) in CHIHOU_CODE:
+                r["ext"], r["ext_place"], r["ext_rno"] = "地方", me_.group(1), int(me_.group(2))
+            elif mo_:
+                r["ext"], r["ext_place"], r["ext_rno"] = "海外", mo_.group(1).strip(), 0
         if mp:
             r.update(kai=int(mp.group(1)), nichi=int(mp.group(3)), rno=int(mp.group(4)),
                      course=mp.group(5), distance=int(mp.group(6)), surface=surface_of(mp.group(5)))
@@ -279,7 +291,7 @@ def parse_kanzen(h: str, umacd: str) -> list[dict]:
                      surface=surface_of(md.group(1)) if md else None)
         bb = re.search(r"(良|稍重|稍|重|不良|不)", tenki.split("・")[-1])
         r["baba"] = bb.group(1)[0] if bb else None
-        mk = re.search(r'<a href="/cyuou/seiseki/(\d{12})"[^>]*>(.*?)</a>\s*<p>(.*?)</p>', blk)
+        mk = re.search(r'<a href="/(?:cyuou/seiseki/(\d{12})|chihou/seiseki/\d{16})"[^>]*>(.*?)</a>\s*<p>(.*?)</p>', blk)
         r["kb_id"] = mk.group(1) if mk else None
         rn = mk.group(2) if mk else ""
         icon = re.search(r'<span class="icon_grade[^"]*">(.*?)</span>', rn)
@@ -373,7 +385,14 @@ def parse_kanzen(h: str, umacd: str) -> list[dict]:
 
 def pick_runs(runs: list[dict], day: dt.date, n_recent=10, days=730) -> list[dict]:
     """中央の走のうち、day より前の近 n_recent 走 + day から days 日以内。"""
-    rs = [r for r in runs if r.get("place") and r.get("distance") and dt.date.fromisoformat(r["date"]) < day]
+    def use(r):
+        if r.get("place"):
+            return True
+        if CHIHOU_NASHI[0] or not r.get("ext"):
+            return False
+        # 地方は入れる。海外は通過順があるときだけ
+        return r["ext"] == "地方" or bool(r.get("corner_pos"))
+    rs = [r for r in runs if use(r) and r.get("distance") and dt.date.fromisoformat(r["date"]) < day]
     rs.sort(key=lambda r: r["date"], reverse=True)
     lim = day - dt.timedelta(days=days)
     return [r for i, r in enumerate(rs) if i < n_recent or dt.date.fromisoformat(r["date"]) >= lim]
@@ -389,14 +408,30 @@ def run_to_entry(r: dict) -> dict:
             "full": True}
 
 
+def ext_rid(r: dict) -> str:
+    code = CHIHOU_CODE.get(r["ext_place"], "90")
+    return f"{r['date'][:4]}{code}{r['date'][5:7]}{r['date'][8:10]}{r['ext_rno']:02d}"
+
+
+def rid_of(r: dict) -> str:
+    if r.get("place"):
+        return jra_rid(r["date"][:4], r["place"], r["kai"], r["nichi"], r["rno"])
+    return ext_rid(r)
+
+
 def race_row_of(r: dict) -> dict:
-    return {"race_id": jra_rid(r["date"][:4], r["place"], r["kai"], r["nichi"], r["rno"]), "kb_id": r.get("kb_id"),
-            "date": r["date"], "place": r["place"], "name": r.get("name") or "", "distance": r["distance"],
+    ext = r.get("ext") if not r.get("place") else None
+    d = {"race_id": rid_of(r), "kb_id": r.get("kb_id"),
+            "date": r["date"], "place": r["place"] or r.get("ext_place"), "name": r.get("name") or "", "distance": r["distance"],
             "surface": r["surface"], "baba": r.get("baba"), "field_size": r.get("n") or 0, "result": [],
             "lap": r.get("lap") or [], "race_class": r.get("race_class"), "race_type": r.get("race_type"),
             "grade": r.get("grade"), "corners": {}, "payouts": {}, "trio_odds": {}, "trifecta_odds": {},
             "pace": r.get("pace"), "race_3f": r.get("race_3f"), "race_4f": r.get("race_4f"),
             "course": r.get("course"), "source": "keibabook kanzen"}
+    if ext:   # 地方・海外の行(中央の場の集計には場名が合わないので混ざらない)
+        d["chiiki"] = ext
+        d["source"] = "keibabook kanzen " + ext
+    return d
 
 
 def merge_run(rows: dict, r: dict, name: str):
@@ -504,6 +539,8 @@ def load_races() -> dict:
         for line in p.open(encoding="utf-8"):
             if line.strip():
                 d = json.loads(line)
+                if CHIHOU_NASHI[0] and d.get("chiiki"):   # --chihou-nashi: 地方・海外の行を外す(前の形に戻す)
+                    continue
                 rows[d["race_id"]] = d
     return rows
 
@@ -526,9 +563,12 @@ def main():
     ap.add_argument("--build-only", action="store_true", help="ネットに出ない(raw の HTML だけで作る)")
     ap.add_argument("--recent", type=int, default=10)
     ap.add_argument("--days", type=int, default=730)
+    ap.add_argument("--chihou-nashi", action="store_true",
+                    help="地方・海外の走を races.jsonl に入れない(2026-12-12 朝までの形。既に入っている地方・海外の行も外す)")
     ap.add_argument("--seiseki", nargs="*", default=None, help="例: 中京11 阪神11。その鞍の出走馬の過去走のレース成績を全頭で補う")
     ap.add_argument("--seiseki-recent", type=int, default=5, help="--seiseki で補う走(各馬の近N走)")
     a = ap.parse_args()
+    CHIHOU_NASHI[0] = a.chihou_nashi
     if not CONF.exists() and not a.build_only:
         sys.exit("scripts/ana/kb.conf がない")
     D, ymd = a.date, a.date.replace("-", "")
@@ -552,7 +592,11 @@ def main():
             h = fetch(f"/cyuou/syutuba/{kb_id}", RAW / f"syutuba_{kb_id}.html", offline=off, redirect_ok=True)
             mae = False
             if not h:   # 確定出馬がまだ → 枠順確定前出馬(馬番なし)で出走馬だけ拾う。キャッシュは取得日つき
-                h = fetch(f"/cyuou/thursday/{kb_id}", RAW / f"thursday_{kb_id}_{time.strftime('%Y%m%d')}.html", offline=off)
+                tp = RAW / f"thursday_{kb_id}_{time.strftime('%Y%m%d')}.html"
+                if off and not tp.exists():   # ネットに出ないときは、前に取った確定前出馬のいちばん新しいもの
+                    old = sorted(RAW.glob(f"thursday_{kb_id}_*.html"))
+                    tp = old[-1] if old else tp
+                h = fetch(f"/cyuou/thursday/{kb_id}", tp, offline=off)
                 mae = True
             if not h:
                 log(f"  {place}{int(kb_id[-2:])}R 出馬表なし")
@@ -618,10 +662,10 @@ def main():
                     continue
                 for x in d["result"]:
                     for k, r in enumerate((picked.get(x["horse_id"]) or [])[:a.seiseki_recent]):
-                        if not r.get("kb_id"):
+                        if not r.get("kb_id") or not r.get("place"):   # 成績ページで補うのは中央の走だけ
                             continue
                         same = r.get("surface") == d["surface"] and abs((r.get("distance") or 0) - d["distance"]) <= 400
-                        cand.append(((0 if same else 1, k), jra_rid(r["date"][:4], r["place"], r["kai"], r["nichi"], r["rno"]), r["kb_id"]))
+                        cand.append(((0 if same else 1, k), rid_of(r), r["kb_id"]))
             cand.sort(key=lambda z: z[0])
             todo = list(dict.fromkeys((rid, kid) for _, rid, kid in cand))
             n0 = len(dict.fromkeys((rid, kid) for pr, rid, kid in cand if pr[0] == 0))
