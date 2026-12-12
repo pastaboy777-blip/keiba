@@ -4,6 +4,10 @@
     python3 scripts/jra_ichi_kyokusen.py --race-id 202607040311 --at 1200m --at 1500m --at-t 60s
     python3 scripts/jra_ichi_kyokusen.py --race-id 202607040311 --pair 12,8 --pair 12,6
     python3 scripts/jra_ichi_kyokusen.py --race-id 202607040311 --png --gif --out /tmp/ichi
+    # その日の平地全鞍: 検算表・場芝ダごとの区間・鞍ごとの1行・外回しのロス・赤白の負け方
+    python3 scripts/jra_ichi_kyokusen.py --day 2026-12-12 --png-r 10,11,12 --gif-r 中京11,阪神11,中山12 --out /tmp/ichi
+    ※ 実測は 600m・残り600m・ゴールの3点だけ。--day の判定はこの2区間(600→残り600・残り600→ゴール)で行い、
+      直線の前半/後半(曲線のならし)は参考の数字にとどめる。
 
 材料(keibabook へは新たにリクエストしない。保存済みのものだけ)
   - data/jra/races.jsonl … ラップ(200mごと)・コーナー通過順の文字列(1〜4角)・着順・走破タイム・着差
@@ -28,9 +32,8 @@
        「,」=1馬身、「-」=2.5馬身、「=」=6馬身(区切りの意味の一般的な目安。仮置き)。
        それを秒にする係数(秒/馬身)は、2角の馬身を x=600 の実測の遅れに、4角の馬身を残り600 の実測の遅れに
        原点を通る最小二乗で合わせて決める(1角は2角の係数、3角は2つの平均)。
-       コーナーの地点は中京芝2000の形から置いた(1周1705m・直線413m。スタートはゴール前の直線、
-       1角入口≒314m・2角出口≒744m・3角入口≒1157m・4角出口≒1587m。通過順を取る地点は
-       カーブの中ほど〜出口寄りとして 1角420m・2角640m・3角1265m・4角1500m)。COURSE_PTS を見よ。
+       コーナーの地点はコース寸法の表(COURSE_DIM: 1周・直線・ゴール→1角)から出す(course_points)。
+       中京・中山・阪神の芝(内外)とダートに対応。障害は扱わない。
      実測点を重く(重み100)、コーナーの仮置き点を軽く(重み1)して、2階差分の罰則つき最小二乗
      (25mごとの節点)でなめらかな d_i(x) を作る。実測点はほぼ通り、コーナーは順位の形だけ借りる。
      実測点から150m以内のコーナー(この鞍では2角・4角)は曲線には使わず、検算にだけ使う(CORNER_NEAR)。
@@ -70,15 +73,64 @@ LANE_M = 1.5            # 1段の横幅(仮)
 # --corner-all で全部使う(0 にする)
 CORNER_NEAR = 150.0
 
-# コースの地点(m、スタートから)。今は中京芝2000だけ。名前 → 距離
-COURSE_PTS = {
-    ("中京", "芝", 2000): {
-        "corner": {1: 420, 2: 640, 3: 1265, 4: 1500},
-        "kyokusen34": (1157, 1587),    # 3角入口〜4角出口
-        "snap": [("スタート後400m", 400), ("1角", 420), ("2角", 640), ("向正面", 950),
-                 ("3角", 1265), ("4角", 1500), ("残り200m", 1800), ("ゴール", 2000)],
-    },
+# コースの寸法(m)。(場, 芝ダ, 内外) → (1周, 直線=4角出口→ゴール, G=ゴール→1角入口)
+#   1周・直線は JRA のコース紹介のおおよその値(芝はAコース。jra_tenkai_zu.COURSE_LAP と同じ値に、
+#   中山芝外・阪神芝内を足した)。
+#   G は「スタートから最初のコーナーまで」のよく知られた値から逆算した:
+#     中京芝2000 1角まで約314m・スタートはゴールの 2000−1705.9=294m 手前 → G≒20
+#     中京ダ1800 約291m・1800−1530=270 → G≒21 / 阪神ダ1800 約303m・282 → G≒21
+#     中山芝2000 約405m・2000−1667=333 → G≒72 / 中山ダ1800 約375m・307 → G≒68
+#   阪神芝は阪神ダと同じ 20、中山は 70 とした。
+# 形はスタジアム型として、向正面の直線 B = 正面の直線(直線+G)、2つのカーブは同じ長さ
+#   C = (1周 − 2×(直線+G)) / 2 とした(外回りは本当は3〜4角が長いが、材料が無いので同じ扱い。仮置き)。
+COURSE_DIM = {
+    ("中京", "芝", ""): (1705.9, 412.5, 20), ("中京", "ダ", ""): (1530.0, 410.7, 20),
+    ("中山", "芝", "内"): (1667.1, 310.0, 70), ("中山", "芝", "外"): (1839.7, 310.0, 70),
+    ("中山", "ダ", ""): (1493.0, 308.0, 70),
+    ("阪神", "芝", "内"): (1689.0, 356.5, 20), ("阪神", "芝", "外"): (2089.0, 473.6, 20),
+    ("阪神", "ダ", ""): (1517.6, 352.7, 20),
 }
+# 通過順を取る地点(カーブの中の位置。0=入口・1=出口)。1角=1〜2角のカーブの 0.3、2角=0.75、
+# 3角=3〜4角のカーブの 0.25、4角=0.7。中京芝2000 なら 1角440m・2角629m・3角1272m・4角1461m
+CORNER_FRAC = {1: 0.30, 2: 0.75, 3: 0.25, 4: 0.70}
+CORNER_MIN_X = 150.0   # スタート直後に来る角(中山芝1600の2角など)はここより前に置かない
+
+
+def course_key(race):
+    c = race.get("course") or ""
+    io = "外" if "外" in c else ("内" if "内" in c else "")
+    if race["surface"] == "芝" and (race["place"], "芝", io) not in COURSE_DIM:
+        io = "内" if (race["place"], "芝", "内") in COURSE_DIM else ""
+    if race["surface"] != "芝":
+        io = ""
+    return (race["place"], race["surface"], io)
+
+
+def course_points(race):
+    """コーナーの地点・3〜4角の区間・直線・図の地点をコース寸法から出す。"""
+    key = course_key(race)
+    if key not in COURSE_DIM:
+        return None
+    L, H, G = COURSE_DIM[key]
+    D = race["distance"]
+    Hf = H + G
+    B = Hf
+    C = (L - 2 * Hf) / 2
+    rem = {4: H + (1 - CORNER_FRAC[4]) * C, 3: H + (1 - CORNER_FRAC[3]) * C,
+           2: H + C + B + (1 - CORNER_FRAC[2]) * C, 1: H + C + B + (1 - CORNER_FRAC[1]) * C}
+    have = sorted(int(k) for k in (race.get("corners") or {}))
+    corner = {cn: max(CORNER_MIN_X, D - rem[cn]) for cn in have if cn in rem}
+    k34 = (max(0.0, D - H - C), D - H)
+    snap = []
+    if not corner or min(corner.values()) - 400 > 60 or min(corner.values()) < 340:
+        snap.append(("スタート後400m", 400.0))
+    for cn in sorted(corner):
+        snap.append(("%d角" % cn, corner[cn]))
+        if cn == 2 and 3 in corner:
+            snap.append(("向正面", (corner[2] + corner[3]) / 2))
+    snap += [("残り200m", D - 200.0), ("ゴール", float(D))]
+    snap = sorted(snap, key=lambda r: r[1])
+    return {"key": key, "L": L, "H": H, "C": C, "corner": corner, "kyokusen34": k34, "snap": snap}
 
 
 # ---------------------------------------------------------------- 材料
@@ -163,10 +215,9 @@ def corner_gaps(s):
 class Kyokusen:
     def __init__(self, race, sei):
         self.race = race
-        key = (race["place"], race["surface"], race["distance"])
-        if key not in COURSE_PTS:
-            sys.exit("このコースの地点(COURSE_PTS)が未設定: %s" % (key,))
-        self.pts = COURSE_PTS[key]
+        self.pts = course_points(race)
+        if self.pts is None:
+            raise ValueError("このコースの寸法(COURSE_DIM)が未設定: %s" % (course_key(race),))
         self.D = race["distance"]
         lap = race["lap"]
         cum = np.concatenate([[0.0], np.cumsum(lap)])
@@ -174,12 +225,16 @@ class Kyokusen:
         if self.D % 200:   # 端数のある距離は最初の区間が短い
             xs = np.concatenate([[0.0], xs[1:] - (200 - self.D % 200)])
         self.Tref = PchipInterpolator(xs, cum)
-        self.res = sorted(race["result"], key=lambda r: r["finish_pos"] or 99)
+        self.res = sorted([r for r in race["result"] if r.get("finish_pos") and r.get("time")],
+                          key=lambda r: r["finish_pos"])
         self.sei = sei
         self.horses = [r["umaban"] for r in self.res]
         self.name = {r["umaban"]: r["horse_name"] for r in self.res}
         self.pos = {r["umaban"]: r["finish_pos"] for r in self.res}
-        self.cpos = {r["umaban"]: r.get("corner_pos") or [] for r in self.res}
+        cor = race.get("corners") or {}
+        self.cg = {int(k): corner_gaps(v) for k, v in cor.items()}
+        # 実際の通過順(通過順の文字列から。横並びは同じ順位)
+        self.crank = {cn: rank_of({b: g[b] for b in self.horses if b in g}) for cn, g in self.cg.items()}
         self._goal_times()
         self._fit()
 
@@ -201,8 +256,7 @@ class Kyokusen:
     def _fit(self):
         D = self.D
         L3 = D - 600
-        cor = self.race.get("corners") or {}
-        cg = {int(k): corner_gaps(v) for k, v in cor.items()}
+        cg = self.cg
         meas = {}
         for b in self.horses:
             s = self.sei.get(b, {})
@@ -218,15 +272,13 @@ class Kyokusen:
             num = sum(g * y for g, y in a)
             den = sum(g * g for g, y in a)
             return num / den if den else 0.15
+        # 各角は近いほうの実測点(600m か 残り600m)に合わせる
         k = {}
-        if 2 in cg:
-            k[2] = coef(2, 600.0)
-        if 4 in cg:
-            k[4] = coef(4, float(L3))
-        k[1] = k.get(2, 0.15)
-        k[3] = (k.get(2, 0.15) + k.get(4, 0.15)) / 2
+        for cn, xc in self.pts["corner"].items():
+            if cn in cg:
+                k[cn] = coef(cn, 600.0 if abs(xc - 600) <= abs(xc - L3) else float(L3))
         self.k = k
-        self.cg = cg
+        self.meas = meas
         # 罰則つき最小二乗
         step = 25.0
         X = np.arange(0, D + step, step)
@@ -305,37 +357,55 @@ def rank_of(vals):
     return {b: 1 + sum(1 for _, v2 in order if v2 < v - 1e-9) for b, v in vals.items()}
 
 
-def kensho(K):
-    out = []
-    out.append("■ 検算1: コーナーの並び順(曲線上でその地点を通った時刻の順 vs 実際の通過順)")
-    out.append("  角  地点   一致した組(順序が逆でない2頭の組/比べられた組)  順位が3以上ずれた馬")
-    for cn, xc in K.pts["corner"].items():
-        if cn not in K.cg:
+def kensho_nums(K):
+    """検算の数字: 各角の2頭組の一致率・ゴール順の一致・上り/前半3Fの最大誤差。"""
+    corners = {}
+    for cn, xc in sorted(K.pts["corner"].items()):
+        if cn not in K.crank:
             continue
+        act = K.crank[cn]
         tt = {b: K.t_at(b, xc) for b in K.horses}
         rk = rank_of(tt)
-        act = {b: K.cpos[b][cn - 1] for b in K.horses if len(K.cpos[b]) >= cn}
         ok = tot = 0
         for i, a in enumerate(K.horses):
             for c in K.horses[i + 1:]:
                 if a in act and c in act and act[a] != act[c]:
                     tot += 1
                     ok += (act[a] < act[c]) == (tt[a] < tt[c])
-        bad = ["%d(実%d→曲%d)" % (b, act[b], rk[b]) for b in K.horses if b in act and abs(act[b] - rk[b]) >= 3]
-        out.append("  %d角 %5dm  %3d/%3d = %5.1f%%   %s" % (cn, xc, ok, tot, 100 * ok / max(tot, 1), " ".join(bad) or "なし"))
+        bad = [(b, act[b], rk[b]) for b in K.horses if b in act and abs(act[b] - rk[b]) >= 3]
+        corners[cn] = {"x": xc, "ok": ok, "tot": tot, "rate": ok / tot if tot else None, "bad": bad, "rk": rk}
+    tg = {b: K.t_at(b, K.D) for b in K.horses}
+    grk = rank_of(tg)
+    goal_ok = all(grk[b] == K.pos[b] or abs(tg[b] - K.goal[b]) < 0.02 for b in K.horses)
+    ag_err = max((abs((K.t_at(b, K.D) - K.t_at(b, K.D - 600)) - K.sei[b]["agari"])
+                  for b in K.horses if K.sei.get(b, {}).get("agari")), default=None)
+    z3_err = max((abs(K.t_at(b, 600) - K.sei[b]["zen3f"]) for b in K.horses if K.sei.get(b, {}).get("zen3f")),
+                 default=None)
+    return {"corners": corners, "goal_ok": goal_ok, "grk": grk, "tg": tg, "ag_err": ag_err, "z3_err": z3_err}
+
+
+def kensho(K):
+    kn = kensho_nums(K)
+    out = []
+    out.append("■ 検算1: コーナーの並び順(曲線上でその地点を通った時刻の順 vs 実際の通過順)")
+    out.append("  角  地点   一致した組(順序が逆でない2頭の組/比べられた組)  順位が3以上ずれた馬")
+    for cn, c in kn["corners"].items():
+        out.append("  %d角 %5dm  %3d/%3d = %5.1f%%   %s" % (
+            cn, c["x"], c["ok"], c["tot"], 100 * (c["rate"] or 0),
+            " ".join("%d(実%d→曲%d)" % t for t in c["bad"]) or "なし"))
     out.append("")
     out.append("■ 検算2: ゴール順・上り3F・前半3F(曲線から読み直した値 vs 実測)")
-    out.append("  着 馬番 馬名              曲線ゴール  曲線着  上り実/曲線   前半3F実/曲線  1角 2角 3角 4角(実)  →曲線順")
-    tg = {b: K.t_at(b, K.D) for b in K.horses}
-    rk = rank_of(tg)
-    crk = {cn: rank_of({b: K.t_at(b, xc) for b in K.horses}) for cn, xc in K.pts["corner"].items()}
+    cns = list(kn["corners"])
+    out.append("  着 馬番 馬名              曲線ゴール  曲線着  上り実/曲線   前半3F実/曲線  "
+               + " ".join("%d角" % c for c in cns) + "(実)  →曲線順")
     for b in K.horses:
         s = K.sei.get(b, {})
         ag = K.t_at(b, K.D) - K.t_at(b, K.D - 600)
         z3 = K.t_at(b, 600)
         out.append("  %2d %3d  %-14s %8.2f %6d   %4.1f/%5.2f   %4.1f/%5.2f    %s  → %s" % (
-            K.pos[b], b, K.name[b][:7], tg[b], rk[b], s.get("agari") or 0, ag, s.get("zen3f") or 0, z3,
-            " ".join("%2d" % p for p in K.cpos[b]), " ".join("%2d" % crk[c][b] for c in sorted(crk))))
+            K.pos[b], b, K.name[b][:7], kn["tg"][b], kn["grk"][b], s.get("agari") or 0, ag, s.get("zen3f") or 0, z3,
+            " ".join("%3s" % K.crank[c].get(b, "-") for c in cns),
+            " ".join("%3d" % kn["corners"][c]["rk"][b] for c in cns)))
     out.append("  係数(秒/馬身): " + "  ".join("%d角=%.3f" % (c, v) for c, v in sorted(K.k.items())))
     return "\n".join(out)
 
@@ -361,10 +431,13 @@ def pair_table(K, a, b):
 
 def speed_table(K):
     """区間ごとの平均速度(m/s)と 3〜4角の内外ロス込みの実走速度。"""
-    segs = [(0, 600), (600, 1000), (1000, 1265), (1265, 1400), (1400, 1600), (1600, 1800), (1800, 2000)]
+    sg = segments(K)
+    segs = [(0.0, sg["3角手前"][0])] + list(sg.values())
+    names = ["発走〜"] + SEG_NAMES
     a, z = K.pts["kyokusen34"]
     lines = ["■ 区間の平均速度(m/s)。3〜4角の実走 = 4角位置の内外ロス(仮)を足した速度"]
-    lines.append("  着 馬番 " + " ".join("%5d-%-4d" % s for s in segs) + "  4角位置 ロスm  3-4角実走")
+    lines.append("  着 馬番 " + " ".join("%-10s" % ("%s%d-%d" % (nm[:4], s0, e0)) for nm, (s0, e0) in zip(names, segs))
+                 + "  4角位置 ロスm  3-4角実走")
     for b in K.horses:
         vs = [(e - s) / (K.t_at(b, e) - K.t_at(b, s)) for s, e in segs]
         loss = K.jitsu_loss(b)
@@ -373,6 +446,299 @@ def speed_table(K):
         lines.append("  %2d %3d   " % (K.pos[b], b) + " ".join("%9.2f " % v for v in vs) +
                      "  %-4s %5s  %6.2f" % (K.sei.get(b, {}).get("ichi", ""), "%.1f" % loss if loss is not None else "-", vj))
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 1日の分析(--day)
+SEG_NAMES = ["3角手前", "3〜4角", "直線前半", "直線後半"]
+MARU = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱"
+
+
+def segments(K):
+    """3角手前(3角入口の400m手前から)・3〜4角・直線前半・直線後半 の [始, 終]。"""
+    a, b = K.pts["kyokusen34"]
+    h = K.D - b
+    return {"3角手前": (max(200.0, a - 400), a), "3〜4角": (a, b), "直線前半": (b, b + h / 2), "直線後半": (b + h / 2, K.D)}
+
+
+def seg_v(K, b, se, loss=0.0):
+    s, e = se
+    return ((e - s) + loss) / (K.t_at(b, e) - K.t_at(b, s))
+
+
+def analyze(K):
+    """前の組の失速区間・勝ち馬が詰めた区間・外回しのロス込み速度など(向きを見るための数字)。"""
+    n = len(K.horses)
+    last = max(K.crank) if K.crank else None
+    r4 = K.crank.get(last, {}) if last else {}
+    f_n = math.ceil(n / 3)
+    front = [b for b in K.horses if r4.get(b, 99) <= f_n]
+    back = [b for b in K.horses if r4.get(b, 0) > n - f_n]
+    segs = segments(K)
+    v = {b: {nm: seg_v(K, b, se) for nm, se in segs.items()} for b in K.horses}
+    rest = [b for b in K.horses if b not in front]
+    mean = lambda bs, nm: sum(v[b][nm] for b in bs) / len(bs) if bs else float("nan")
+    front_rel = {nm: mean(front, nm) - mean(rest, nm) for nm in segs}
+    back_rel = {nm: mean(back, nm) - mean(front, nm) for nm in segs}
+    w = K.horses[0]
+    ref = [b for b in front if b != w] or [b for b in K.horses if b != w][:1]
+    gain = {}
+    for nm, (s0, e0) in segs.items():
+        tw = K.t_at(w, e0) - K.t_at(w, s0)
+        tf = sum(K.t_at(b, e0) - K.t_at(b, s0) for b in ref) / len(ref)
+        gain[nm] = (tf - tw) * (e0 - s0) / tw   # 前の組(勝ち馬を除く)に対して詰めた m(前にいれば離した m)
+    rate = {nm: gain[nm] / ((e0 - s0) / 100) for nm, (s0, e0) in segs.items()}   # 100m あたり
+    # 外回し: 3角入口→ゴールの速度にロスを足す
+    a34 = segs["3〜4角"][0]
+    adj = {}
+    for b in K.horses:
+        loss = K.jitsu_loss(b) or 0.0
+        adj[b] = seg_v(K, b, (a34, K.D), loss)
+    # 実測だけの2区間(曲線を通さない): 600m→残り600m(道中〜3角) と 残り600m→ゴール
+    #   600m = 前半3F、残り600m = 走破−上り3F、ゴール = 着差から。1200m 以下は前の区間が無い。
+    ms = {}
+    for b in K.horses:
+        sd = K.sei.get(b, {})
+        if sd.get("zen3f") and sd.get("agari"):
+            ms[b] = (sd["zen3f"], K.goal[b] - sd["agari"], K.goal[b])
+    L3 = K.D - 600
+    meas2 = {}
+    if w in ms and L3 > 600:
+        refm = [b for b in ref if b in ms]
+        for i, nm in ((0, "道中(600→残り600)"), (1, "残り600→ゴール")):
+            ln = (L3 - 600) if i == 0 else 600
+            tw = ms[w][i + 1] - ms[w][i]
+            tf = sum(ms[b][i + 1] - ms[b][i] for b in refm) / len(refm) if refm else tw
+            vf = {b: ln / (ms[b][i + 1] - ms[b][i]) for b in ms}
+            frm = [b for b in front if b in vf]
+            rsm = [b for b in K.horses if b in vf and b not in front]
+            meas2[nm] = {"gain": (tf - tw) * ln / tw,
+                         "front_rel": (sum(vf[b] for b in frm) / len(frm) - sum(vf[b] for b in rsm) / len(rsm))
+                         if frm and rsm else float("nan")}
+    elif w in ms:
+        refm = [b for b in ref if b in ms]
+        tw = ms[w][2] - ms[w][1]
+        tf = sum(ms[b][2] - ms[b][1] for b in refm) / len(refm) if refm else tw
+        vf = {b: 600 / (ms[b][2] - ms[b][1]) for b in ms}
+        frm = [b for b in front if b in vf]
+        rsm = [b for b in K.horses if b in vf and b not in front]
+        meas2["残り600→ゴール"] = {"gain": (tf - tw) * 600 / tw,
+                                 "front_rel": (sum(vf[b] for b in frm) / len(frm) - sum(vf[b] for b in rsm) / len(rsm))
+                                 if frm and rsm else float("nan")}
+    # 前の組・後ろの組の実測の速度(前半600m・道中・上がり600m)
+    def mv(bs, i):
+        xs = []
+        for b in bs:
+            if b not in ms:
+                continue
+            t0 = 0.0 if i == 0 else ms[b][i - 1]
+            ln = 600 if i in (0, 2) else (L3 - 600)
+            if ln > 0:
+                xs.append(ln / (ms[b][i] - t0))
+        return sum(xs) / len(xs) if xs else float("nan")
+    fb = {g: [mv(bs, 0), mv(bs, 1) if L3 > 600 else float("nan"), mv(bs, 2)] for g, bs in (("前", front), ("後", back))}
+    return {"n": n, "r4": r4, "front": front, "back": back, "v": v, "front_rel": front_rel, "meas2": meas2, "fb": fb,
+            "back_rel": back_rel, "gain": gain, "adj": adj, "w": w, "segs": segs,
+            "rate": rate,
+            "fast": min(front_rel, key=front_rel.get), "gmax": max(rate, key=rate.get)}
+
+
+def ichigyo(K, A):
+    """どこで勝負が決まったか(1行、自動の下書き)。実測の2区間(600→残り600・残り600→ゴール)で判定する。"""
+    w, r4, n = A["w"], A["r4"], A["n"]
+    wr = r4.get(w, 0)
+    m2 = A["meas2"]
+    pos = "4角%d番手" % wr if wr else "4角?"
+    mid = m2.get("道中(600→残り600)")
+    last = m2.get("残り600→ゴール")
+    stop = []
+    if mid and mid["front_rel"] < -0.2:
+        stop.append("残り600の手前")
+    if last and last["front_rel"] == last["front_rel"] and last["front_rel"] < -0.2:
+        stop.append("直線")
+    fr = A["front_rel"]
+    s1 = "前の組が%sで止まり" % "と".join(stop) if stop else "前の組は止まらず"
+    if wr == 1:
+        s2 = "4角先頭の勝ち馬がそのまま押し切った"
+        return "%s、%s" % (s1, s2)
+    gm = mid["gain"] if mid else 0.0
+    gl = last["gain"] if last else 0.0
+    head = ("前の組(%s)" if wr <= math.ceil(n / 3) else ("後ろの組(%s)" if wr > n - math.ceil(n / 3) else "中団(%s)")) % pos
+    if gm > 1.0 and gm >= gl:
+        s2 = "勝ち馬は%sから、残り600の手前(3角まわり)で前に詰めたのが決め手" % head
+    elif gl > 1.0 and gm > 1.0:
+        s2 = "勝ち馬は%sから、3角まわりで詰め、直線の速度差で差し切った" % head
+    elif gl > 1.0:
+        s2 = "勝ち馬は%sから、直線の速度差だけで決めた" % head
+    else:
+        s2 = "勝ち馬は%s。前との差はほとんど詰まらず、位置の差で決まった" % head
+    return "%s、%s" % (s1, s2)
+
+
+def maru_parse(s):
+    return [MARU.index(c) + 1 for c in s if c in MARU]
+
+
+def load_marks(note, date):
+    """検証ノートの「赤・白(marks の nerai)」の行から {(場, R): {"赤": [馬番], "白": [馬番]}}。"""
+    out = {}
+    if not Path(note).exists():
+        return out
+    for line in open(note, encoding="utf-8"):
+        m = re.match(r"- (\S+?)(\d+)R \S+: (.*)", line.strip())
+        if not m:
+            continue
+        d = {}
+        for part in m.group(3).split(" / "):
+            part = part.strip()
+            if part[:1] in "赤白":
+                d[part[0]] = maru_parse(re.sub(r"\d+着", "", part[1:]))
+        if d:
+            out[(m.group(1), int(m.group(2)))] = d
+    return out
+
+
+def make_loss_kind(K, A, b):
+    """負けた印の馬の負け方: 止まった / 間に合わず / 外を回した(重ねて付く)。"""
+    n, r4 = A["n"], A["r4"]
+    v = A["v"]
+    st = ["直線前半", "直線後半"]
+    med = lambda nm: sorted(v[x][nm] for x in K.horses)[n // 2]
+    rel = sum(v[b][nm] - med(nm) for nm in st) / 2
+    tags = []
+    rr = r4.get(b, 0)
+    if rel < -0.15 and rr > n / 2:
+        tags.append("後ろから伸びず")
+    elif rel < -0.15:
+        tags.append("止まった")
+    elif rr > n / 2:
+        tags.append("間に合わず")
+    else:
+        tags.append("伸び負け")
+    loss = K.jitsu_loss(b) or 0
+    if loss >= 14 and A["adj"][b] >= A["adj"][K.horses[0]]:
+        tags.append("外を回した(ロス込みなら勝ち馬以上)")
+    elif loss >= 14:
+        tags.append("外を回した")
+    if K.sei.get(b, {}).get("deokure"):
+        tags.append("発走で不利")
+    return tags, rel, rr
+
+
+def run_day(a):
+    races = []
+    for line in open(a.data, encoding="utf-8"):
+        d = json.loads(line)
+        if d.get("date") == a.day and d.get("surface") in ("芝", "ダ") and d.get("lap"):
+            if a.place and d["place"] not in a.place.split(","):
+                continue
+            races.append(d)
+    races.sort(key=lambda d: (d["place"], d["race_id"]))
+    marks = load_marks(a.note or str(ROOT / ("notes/live/%s_jra_kensho.md" % a.day.replace("-", ""))), a.day)
+    KS = []
+    print("■ 検算(鞍ごと)  ゴール順 / 上り3F・前半3Fの最大誤差(秒) / 各角の2頭組の一致率")
+    print("  場   R  芝ダ距離 頭数 ゴール 上り誤差 前半誤差  角ごとの一致率")
+    for d in races:
+        sp = Path(a.raw) / ("seiseki_%s.html" % d["kb_id"])
+        sei = parse_seiseki(sp) if sp.exists() else {}
+        try:
+            K = Kyokusen(d, sei)
+        except ValueError as e:
+            print("  %s %2dR 飛ばす: %s" % (d["place"], int(d["race_id"][-2:]), e))
+            continue
+        kn = kensho_nums(K)
+        A = analyze(K)
+        KS.append((d, K, kn, A))
+        cs = "  ".join("%d角%5.1f%%" % (cn, 100 * c["rate"]) for cn, c in kn["corners"].items() if c["rate"] is not None)
+        print("  %s %2dR  %s%-4d %3d   %s   %5.2f    %5.2f   %s" % (
+            d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"], len(K.horses),
+            "一致" if kn["goal_ok"] else "ずれ", kn["ag_err"] or 0, kn["z3_err"] or 0, cs))
+    print()
+    print("■ 場・芝ダごと: 前の組(4角前1/3)の、ほかの馬との速度差(m/s、−=前が遅い) / 勝ち馬が前の組に詰めた m")
+    groups = {}
+    for d, K, kn, A in KS:
+        groups.setdefault((d["place"], d["surface"]), []).append((d, K, A))
+    for key, lst in groups.items():
+        fr = {nm: sum(A["front_rel"][nm] for _, _, A in lst) / len(lst) for nm in SEG_NAMES}
+        gn = {nm: sum(A["gain"][nm] for _, _, A in lst) / len(lst) for nm in SEG_NAMES}
+        fast = {}
+        for _, _, A in lst:
+            fast[A["fast"]] = fast.get(A["fast"], 0) + 1
+        gm = {}
+        for _, _, A in lst:
+            gm[A["gmax"]] = gm.get(A["gmax"], 0) + 1
+        print("  %s%s %d鞍  前の組の速度差: %s" % (key[0], key[1], len(lst), "  ".join("%s %+.2f" % (nm, fr[nm]) for nm in SEG_NAMES)))
+        print("            勝ち馬が前の組に詰めたm(100mあたり): %s" % "  ".join(
+            "%s %+.2f" % (nm, sum(A["rate"][nm] for _, _, A in lst) / len(lst)) for nm in SEG_NAMES))
+        for nm in ("道中(600→残り600)", "残り600→ゴール"):
+            xs = [A["meas2"][nm] for _, _, A in lst if nm in A["meas2"]]
+            fr2 = [x["front_rel"] for x in xs if x["front_rel"] == x["front_rel"]]
+            if xs:
+                print("            実測 %s: 前の組の速度差 %s / 勝ち馬が詰めた %+.1fm (%d鞍)" % (
+                    nm, "%+.2f" % (sum(fr2) / len(fr2)) if fr2 else "  —", sum(x["gain"] for x in xs) / len(xs), len(xs)))
+        print("            前が最も遅れた区間の鞍数: %s / 勝ち馬が最も詰めた区間の鞍数: %s" % (
+            " ".join("%s%d" % kv for kv in fast.items()), " ".join("%s%d" % kv for kv in gm.items())))
+    print()
+    print("■ 鞍ごと: どこで勝負が決まったか(自動の下書き)  [前の組の速度差 3角手前/3〜4角/直線前/直線後 | 勝ち馬が詰めたm/100m]")
+    for d, K, kn, A in KS:
+        print("  %s%2dR %s%d  %s" % (d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"], ichigyo(K, A)))
+        print("        [実測 %s | 曲線 %s | %s]" % (
+            "  ".join("%s:前の組%+.2fm/s 勝ち馬が詰めた%+.1fm" % (nm, v["front_rel"], v["gain"]) for nm, v in A["meas2"].items()),
+            " ".join("%+.2f" % A["front_rel"][nm] for nm in SEG_NAMES),
+            " ".join("%+.2f" % A["rate"][nm] for nm in SEG_NAMES)))
+    print()
+    print("■ 差した鞍(勝ち馬が4角で前1/3より後ろ): 前の組(勝ち馬を除く)に対して詰めた m/100m")
+    for d, K, kn, A in KS:
+        if A["r4"].get(A["w"], 0) > math.ceil(A["n"] / 3):
+            print("  %s%2dR %s%d  勝ち%d(4角%d/%d)  実測 %s  | 曲線 m/100m %s" % (
+                d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"], A["w"], A["r4"][A["w"]], A["n"],
+                "  ".join("%s %+.1fm" % (nm, v["gain"]) for nm, v in A["meas2"].items()),
+                " ".join("%s%+.2f" % (nm, A["rate"][nm]) for nm in SEG_NAMES)))
+    print()
+    print("■ 実測の速度(m/s): 前の組・後ろの組の 前半600m / 道中(600→残り600) / 上がり600m、前の落ち=上がり−前半、後−前=上がりの差")
+    for d, K, kn, A in KS:
+        f, b = A["fb"]["前"], A["fb"]["後"]
+        print("  %s%2dR %s%d  前 %s / 後 %s / 前の落ち %+.2f / 上がりで後−前 %+.2f" % (
+            d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"],
+            " ".join("%5.2f" % x if x == x else "  —  " for x in f), " ".join("%5.2f" % x if x == x else "  —  " for x in b),
+            f[2] - f[0], b[2] - f[2]))
+    print()
+    print("■ 前の組と後ろの組の区間速度(m/s)  前=4角前1/3・後=4角後ろ1/3")
+    for d, K, kn, A in KS:
+        v = A["v"]
+        f = lambda bs, nm: sum(v[b][nm] for b in bs) / len(bs)
+        print("  %s%2dR %s%d  前 %s / 後 %s / 前の落ち(3〜4角→直線後半) %+.2f / 直線で後−前 %+.2f" % (
+            d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"],
+            " ".join("%.2f" % f(A["front"], nm) for nm in SEG_NAMES),
+            " ".join("%.2f" % f(A["back"], nm) for nm in SEG_NAMES),
+            f(A["front"], "直線後半") - f(A["front"], "3〜4角"),
+            (f(A["back"], "直線前半") + f(A["back"], "直線後半") - f(A["front"], "直線前半") - f(A["front"], "直線後半")) / 2))
+    print()
+    print("■ 4角で外を回して4着以下: 3角入口→ゴールの速度にロスを足すと勝ち馬(のロス込み)以上")
+    for d, K, kn, A in KS:
+        t3 = A["adj"][K.horses[0]]
+        for b in K.horses:
+            if K.pos[b] <= 3:
+                continue
+            loss = K.jitsu_loss(b) or 0
+            if loss >= 14 and A["adj"][b] >= t3:
+                print("  %s%2dR %s%d  %2d %s(%d着・4角%s %s)  ロス込み %.2f / 勝ち馬 %.2f / ロスなし %.2f" % (
+                    d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"], b, K.name[b], K.pos[b],
+                    A["r4"].get(b, "?"), K.sei[b]["ichi"], A["adj"][b], t3, seg_v(K, b, (A["segs"]["3〜4角"][0], K.D))))
+    print()
+    print("■ 赤・白で4着以下: 負け方(止まった=直線の速度が全体の中央より遅い / 間に合わず=4角後ろ半分で直線は中央以上)")
+    for d, K, kn, A in KS:
+        mk = marks.get((d["place"], int(d["race_id"][-2:])))
+        if not mk:
+            continue
+        for col in ("赤", "白"):
+            for b in mk.get(col, []):
+                if b not in K.pos or K.pos[b] <= 3:
+                    continue
+                tags, rel, rr = make_loss_kind(K, A, b)
+                print("  %s%2dR %s%d  %s %2d %s %d着 4角%s/%d 直線(中央比)%+.2f  %s" % (
+                    d["place"], int(d["race_id"][-2:]), d["surface"], d["distance"], col, b, K.name[b][:8], K.pos[b],
+                    rr, A["n"], rel, "・".join(tags)))
+    return KS
 
 
 # ---------------------------------------------------------------- 図(PIL)
@@ -456,7 +822,8 @@ def draw_gif(K, path, width=800, dt=0.5):
     from PIL import Image, ImageDraw
     tmax = max(K.t_at(b, K.D) for b in K.horses) + 0.5
     frames = []
-    maxm = 40.0
+    # 横の幅: 途中で最も縦長になったときの差(+余白)。下限40m・上限100m
+    maxm = min(100.0, max(40.0, max(K.snap_t(tt)[-1][1] for tt in np.arange(5, tmax, 2.0)) + 4))
     for i in range(int(tmax / dt) + 1):
         t = i * dt
         rows = K.snap_t(t)
@@ -529,7 +896,26 @@ def main():
     ap.add_argument("--png", action="store_true")
     ap.add_argument("--gif", action="store_true")
     ap.add_argument("--out", default="ichi")
+    ap.add_argument("--day", help="その日の平地全鞍で回す(検算表と分析)。例 2026-12-12")
+    ap.add_argument("--note", help="--day の赤・白を読む検証ノート(既定 notes/live/YYYYMMDD_jra_kensho.md)")
+    ap.add_argument("--png-r", default="", help="--day で隊列の図を作る R(例 10,11,12)")
+    ap.add_argument("--gif-r", default="", help="--day でアニメも作る 場R(例 中京11,阪神11,中山12)")
     a = ap.parse_args()
+    if a.day:
+        KS = run_day(a)
+        pr = {int(x) for x in a.png_r.split(",") if x}
+        gr = {x for x in a.gif_r.split(",") if x}
+        od = Path(a.out)
+        if pr or gr:
+            od.mkdir(parents=True, exist_ok=True)
+        for d, K, kn, A in KS:
+            r = int(d["race_id"][-2:])
+            tag = "%s_%s%02d" % (d["date"].replace("-", ""), d["place"], r)
+            if r in pr:
+                print("図:", draw_snaps(K, od / ("%s_snaps.png" % tag)))
+            if "%s%d" % (d["place"], r) in gr:
+                print("図:", draw_gif(K, od / ("%s_anime.gif" % tag)))
+        return
     race = load_race(a.data, a.race_id, a.date, a.place, a.race)
     sei_path = Path(a.raw) / ("seiseki_%s.html" % race["kb_id"])
     sei = parse_seiseki(sei_path) if sei_path.exists() else {}
@@ -565,8 +951,8 @@ def main():
         tag = "%s_%s%02d" % (race["date"].replace("-", ""), race["place"], int(race["race_id"][-2:]))
         if a.png:
             print("図:", draw_snaps(K, od / ("%s_snaps.png" % tag)))
-            picks = [K.horses[0], K.horses[1], K.horses[2]] + [b for b in K.horses if K.cpos[b][:1] == [1]][:1] + \
-                    [b for b in K.horses if K.cpos[b][:1] == [2]][:1]
+            c0 = K.crank[min(K.crank)] if K.crank else {}
+            picks = K.horses[:3] + [b for b in K.horses if c0.get(b) == 1 and b not in K.horses[:3]][:2]
             print("図:", draw_speed(K, od / ("%s_speed.png" % tag), picks))
         if a.gif:
             print("図:", draw_gif(K, od / ("%s_anime.gif" % tag)))
