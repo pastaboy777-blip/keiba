@@ -70,6 +70,7 @@ CHIHOU_CODE = {p: f"{30 + i}" for i, p in enumerate(CHIHOU)}
 CHIHOU_NASHI = [False]
 CIR = {c: i + 1 for i, c in enumerate("①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳")}
 NREQ = [0]
+KEKKA_BABA_ASA = [False]
 
 
 class Stop(Exception):
@@ -558,7 +559,10 @@ def parse_kekka_extra(h: str) -> dict:
     if m:
         lap = [float(x) for x in re.findall(r"\d+\.\d", m.group(2))]
     baba = None
-    mb = re.search(r"(?:芝|ダート?)\s*[:：]?\s*(良|稍重|稍|重|不良|不)", t)
+    if KEKKA_BABA_ASA[0]:   # --kekka-baba-asa: 前のとおり(この正規表現はページの「(芝A・左) 晴・良」に合わず、朝の馬場になっていた)
+        mb = re.search(r"(?:芝|ダート?)\s*[:：]?\s*(良|稍重|稍|重|不良|不)", t)
+    else:   # 見出しの「1400m (ダート・左) 晴・稍重」
+        mb = re.search(r"\)\s*(?:晴|曇|小雨|雨|小雪|雪)\s*[・･]\s*(良|稍重|重|不良)", t)
     if mb:
         baba = mb.group(1)[0]
     return {"corners": corners, "lap": lap, "baba": baba}
@@ -666,7 +670,10 @@ def main():
                     help="当日の終わった鞍の結果を成績ページから races.jsonl に足す(出馬表・馬ページは取らない)。"
                          "例: --kekka(発走から --kekka-ato 分たった全鞍) / --kekka 中山5 阪神5。付けなければ前のとおり")
     ap.add_argument("--kekka-ato", type=int, default=15, help="--kekka: 発走から何分たった鞍を取るか")
+    ap.add_argument("--kekka-baba-asa", action="store_true",
+                    help="--kekka: 馬場を前のとおり(成績ページの馬場が読めず朝の設定の馬場)にする。既定は成績ページの「晴・良」")
     a = ap.parse_args()
+    KEKKA_BABA_ASA[0] = a.kekka_baba_asa
     CHIHOU_NASHI[0] = a.chihou_nashi
     if not CONF.exists() and not a.build_only:
         sys.exit("scripts/ana/kb.conf がない")

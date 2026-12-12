@@ -36,6 +36,7 @@ kensho(翌日)
 
 共通
   --dry-run  何を呼ぶかだけ表示(ネットに出ない・ファイルを書かない)
+  --no-fetch kensho: JRA公式に結果を取りに行かない(jra_today.py --no-fetch。結果は kb_jra_harvest.py --kekka で入れておく)
   --shutuba-nokosu  zenjitsu: JRA公式の出馬表を取らず、既にある shutuba_YYYYMMDD.jsonl(kb_jra_harvest.py の出力など)を使う。
              馬場も --baba で全場を書けば JRA公式に出ない(書かない場があると公式の馬場情報を取りに行く)
   --sokuhou-nokosu  jra_today.py に --sokuhou-nokosu を渡す(速報のまま入った鞍を取り直さない。前のとおり)
@@ -563,7 +564,8 @@ def kensho(a) -> None:
     D, ymd = a.date, ymd_of(a.date)
     print(f"== 翌日の検証 {D} ==")
     run([PY, str(S / "jra_today.py"), "--date", D] + (["--zenso-mae"] if a.zenso_mae else [])
-        + (["--sokuhou-nokosu"] if a.sokuhou_nokosu else []), a.dry_run, jra=True)
+        + (["--sokuhou-nokosu"] if a.sokuhou_nokosu else []) + (["--no-fetch"] if a.no_fetch else []),
+        a.dry_run, jra=not a.no_fetch)
     sb = read_jsonl(JRA / f"shutuba_{ymd}.jsonl")
     mo = morning_places(D)
     places = list(mo) or sorted({d["place"] for d in sb}) or ["<朝の場>"]
@@ -639,6 +641,8 @@ def main() -> None:
     ap.add_argument("--shutuba-nokosu", action="store_true",
                     help="zenjitsu: JRA公式の出馬表(jra_shutuba.py)を取らず、既にある data/jra/shutuba_YYYYMMDD.jsonl を使う"
                          "(JRA公式が使えないとき。scripts/kb_jra_harvest.py で作ったもの)")
+    ap.add_argument("--no-fetch", action="store_true",
+                    help="kensho: JRA公式に結果を取りに行かない(jra_today.py --no-fetch)。結果は kb_jra_harvest.py --kekka などで races.jsonl に入れておく")
     ap.add_argument("--zenso-mae", action="store_true", help="展開図を --zenso-mae で作る(前走前の寄せ。既定はオフ)")
     ap.add_argument("--sokuhou-nokosu", action="store_true", help="jra_today.py に --sokuhou-nokosu を渡す(速報のまま入った鞍を取り直さない。前のとおり)")
     ap.add_argument("--zure-nashi", action="store_true",
