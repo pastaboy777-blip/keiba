@@ -1709,6 +1709,12 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
             tag += '<span class="kana">穴 下げない</span>'
         if yon:
             tag = ""
+        if not KANKAKU_NASHI:   # 丸を付けた馬だけ、前走から180日を超えていれば「休み明け」の札(表示だけ。--kankaku-nashi で出さない)
+            _rn = globals().get("_CUR_RNO")
+            if r["ub"] in (CIRCLE.get(_rn, set()) | CIRCLE2.get(_rn, set())):
+                _kd = kankaku_days(r["ub"])
+                if _kd is not None and _kd > YASUMI_DAYS:
+                    tag += '<span class="knd" style="background:#7a3e00;color:#fff;font-size:9px">休み明け%d日</span>' % _kd
         if r.get(k) is None:
             tag = (('<span class="knd" style="%s">古い材料</span>' % NASHI_STYLE) if (r.get("furui") and naka) else
                    ('<span class="knd" style="%s">条件の材料なし</span>' % NASHI_STYLE) if r.get("jnashi") else
@@ -1770,6 +1776,21 @@ NASHI_USHIRO = False   # --nashi-ushiro: 過去走のない馬を前のとおり
 NASHI_STYLE = "background:#ff9f1a;color:#111;font-weight:900;font-size:10px;padding:1px 5px"   # 「材料なし」の札
 OBI = False   # --obi: --nankan の盤面に前・中・後ろの帯を塗る(既定は出さない。ユーザー 2026-11-17「あんまり帯意味ないね」)
 NK_PAD = 20   # 盤面の上に帯のラベルを置く余白(px)。1角・4角の両方で同じだけ下げて高さを揃える
+
+
+KANKAKU_NASHI = False   # --kankaku-nashi: 丸を付けた馬の「休み明け」の札を出さない(2026-12-12 より前の形)
+YASUMI_DAYS = 180       # 前走からこの日数を超えると「休み明け」
+
+
+def kankaku_days(ub):
+    """今の鞍の馬番 ub の、前走(この鞍の日付より前でいちばん近い走)からの日数。過去走がなければ None。"""
+    me, past = globals().get("ME_RACE"), globals().get("ME_PAST") or {}
+    hs = past.get(ub) or []
+    if not me or not hs:
+        return None
+    import datetime as _dt
+    last = max(r["date"] for r in hs)
+    return (_dt.date.fromisoformat(me["date"]) - _dt.date.fromisoformat(last)).days
 
 
 def ring_one(sel, W, LN, cls, flat=False):
@@ -2500,6 +2521,8 @@ def main() -> None:
     ap.add_argument("--no-jiten", action="store_true",
                     help="各鞍の下の「データ: 11/15 東京 8Rまでの結果を反映」(当日の結果が何Rまで入っていたか)を出さない")
     ap.add_argument("--aite-label", default="相手候補", help="白丸の凡例の言葉(既定「相手候補」)")
+    ap.add_argument("--kankaku-nashi", action="store_true",
+                    help="丸を付けた馬に「休み明けN日」(前走から180日超)の札を出さない(2026-12-12 より前の形)")
     ap.add_argument("--circle-each", action="store_true", help="赤丸を1頭ずつ付ける(まとめて1つにしない)")
     ap.add_argument("--circle2-one", action="store_true", help="白丸を1頭ずつでなく大きな丸1つでまとめて囲む(既定は1頭ずつ)")
     ap.add_argument("--circle-flat", action="store_true",
@@ -2529,6 +2552,8 @@ def main() -> None:
     STYLE = a.style
     global BASE_DAY, BASE_BABA, BASE_DAY_DIRT, BASE_BABA_DIRT, BASE_NOCLASS, BASE_CLASS1, SHOW_KIKOU, CIRCLE_EACH
     CIRCLE_EACH = a.circle_each
+    global KANKAKU_NASHI
+    KANKAKU_NASHI = a.kankaku_nashi
     global SHOW_TREND, KAKO_OLD
     SHOW_TREND = not a.no_trend
     KAKO_OLD = a.kako_old

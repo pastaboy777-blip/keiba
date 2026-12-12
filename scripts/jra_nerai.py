@@ -50,6 +50,9 @@
                       芝=4角前2/3(相対0.67以内、pos では 0.33以上)、ダ=4角前1/2 の中で予想の上がり最上位を赤1頭にして理由に「（補い）」
   --juushou-old       重賞の芝の白(中団〜後ろの上がり上位を白の先頭に必ず)を東京・京都には入れない(前のとおり。2026-12-01〜は全場)
   --zu-extra          図だけに足す jra_tenkai_zu.py の引数(例 "--circle2-one --legend-white 相手")
+  --kankaku-nashi     理由の欄に赤白の馬の「前走からの日数・当日の増減・斤量」を書かず、図の「休み明け」の札も出さない(前のとおり)。
+                      既定(2026-12-12〜)は書く。前走から180日を超える馬は「(休み明け)」。表示だけで、赤白の選び方は1頭も変えない
+                      (南関ルール1: 間隔の浮いた馬を主観で切らない)。前走は data/jra/races.jsonl のその日より前でいちばん近い走
 
 marks に書く形(場ごと): {"circle": "R:赤;…", "circle2": "R:白;…", "circle_each": true,
   "races": {"R": {"k": "ダ1600", "red": [...], "white": [...], "why": "…"}}}。既にある鍵(red_mae など)は残す。
@@ -356,6 +359,54 @@ def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grad
     return dict(r=rno, k=f"{sf}{r['dist']}", red=red, white=white, why=why, nige=nige, sento=sento)
 
 
+YASUMI_DAYS = 180   # 前走からこの日数を超えると「休み明け」の札(表示だけ。赤白の選び方は変えない)
+
+
+def kankaku_info(date: str, place: str) -> dict:
+    """出馬表の馬番 → {"days": 前走からの日数, "dw": 当日の増減(出馬表に入っていれば), "kin": 斤量}。
+    前走は data/jra/races.jsonl の、その日付より前でいちばん近い走(地方・海外の行も含む)。"""
+    ymd = date.replace("-", "")
+    sb = [json.loads(line) for line in (JRA / f"shutuba_{ymd}.jsonl").open(encoding="utf-8") if line.strip()]
+    want = {x["horse_id"] for d in sb if d["place"] == place for x in d["result"]}
+    last = {}
+    for line in (JRA / "races.jsonl").open(encoding="utf-8"):
+        if not line.strip():
+            continue
+        d = json.loads(line)
+        if d["date"] >= date:
+            continue
+        for x in d.get("result") or []:
+            h = x.get("horse_id")
+            if h in want and d["date"] > last.get(h, ""):
+                last[h] = d["date"]
+    import datetime as _dt
+    out = {}
+    for d in sb:
+        if d["place"] != place:
+            continue
+        rno = int(d["race_id"][-2:])
+        for x in d["result"]:
+            lp = last.get(x["horse_id"])
+            out[(rno, x["umaban"])] = {
+                "days": (_dt.date.fromisoformat(date) - _dt.date.fromisoformat(lp)).days if lp else None,
+                "dw": x.get("weight_diff"), "kin": x.get("kinryo")}
+    return out
+
+
+def kankaku_text(rno: int, red: list, white: list, info: dict) -> str:
+    """理由の欄の後ろに足す「／間隔 ⑰90日・56kg、⑮216日(休み明け)・+10kg・56kg」。印がなければ空。"""
+    parts = []
+    for u in list(red) + [u for u in white if u not in red]:
+        k = info.get((rno, u)) or {}
+        t = [f"{k['days']}日" + ("(休み明け)" if k["days"] > YASUMI_DAYS else "") if k.get("days") is not None else "前走なし"]
+        if k.get("dw") is not None:
+            t.append(f"{k['dw']:+d}kg")
+        if k.get("kin") is not None:
+            t.append(f"{k['kin']:g}kg")
+        parts.append(M[u] + "・".join(t))
+    return ("／間隔 " + "、".join(parts)) if parts else ""
+
+
 def circ_str(races: dict, key: str) -> str:
     return ";".join(f"{r}:{','.join(map(str, v[key]))}" for r, v in sorted(races.items(), key=lambda kv: int(kv[0])) if v.get(key))
 
@@ -423,6 +474,9 @@ def main() -> None:
     ap.add_argument("--zu-extra", default="")
     ap.add_argument("--no-oginai", action="store_true")
     ap.add_argument("--juushou-old", action="store_true")
+    ap.add_argument("--kankaku-nashi", action="store_true",
+                    help="理由の欄に赤白の馬の間隔・増減・斤量(180日超は「休み明け」)を書かない(2026-12-12 より前の形)。"
+                         "図の「休み明け」の札も出さない(jra_tenkai_zu.py --kankaku-nashi)")
     ap.add_argument("--grade-zentai", action="store_true",
                     help="グレードをページ全体の最初のグレード画像から取る(2026-12-05 より前の動き。過去走欄の重賞を拾う)。"
                          "キャッシュ data/jra/grade_YYYYMMDD.json があるとそちらが使われる")
@@ -443,7 +497,7 @@ def main() -> None:
         for p in places:
             zu_args = a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"]
             if a.png_only:
-                make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split())
+                make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []))
                 continue
             rows = dump_place(a.date, p, data, zu_args)
             soto, lab, grade = {}, {}, {}
@@ -454,6 +508,7 @@ def main() -> None:
                 sb = [json.loads(line) for line in (JRA / f"shutuba_{ymd}.jsonl").open(encoding="utf-8") if line.strip()]
                 lab, grade = course_grade(p, ymd, [x for x in sb if x["place"] == p and x["surface"] == "芝"],
                                           grade_only=p in RULE_PLACES)
+            kk = {} if a.kankaku_nashi else kankaku_info(a.date, p)
             nerai = marks.setdefault("nerai", {}).setdefault(p, {})
             races = nerai.setdefault("races", {})
             shiro = {}
@@ -472,6 +527,8 @@ def main() -> None:
                 elif "minaoshi" in cur and not a.overwrite_minaoshi:
                     note = f"  ※手で見直し済みのため残す(自動は 赤{''.join(M[u] for u in x['red']) or '—'} 白{''.join(M[u] for u in x['white']) or '—'})"
                     x = dict(x, red=cur.get("red", []), white=cur.get("white", []), why=cur.get("why", x["why"]))
+                if not a.kankaku_nashi:   # 表示だけ(赤白は変えない)。手で見直した鞍の理由に前の間隔の欄があれば差し替える
+                    x["why"] = re.sub(r"／間隔 .*$", "", x["why"]) + kankaku_text(rno, x["red"], x["white"], kk)
                 print(p, f"{rno:>2}R", x["k"], "赤", "".join(M[u] for u in x["red"]) or "—",
                       "白", "".join(M[u] for u in x["white"]) or "—", x["why"] + note)
                 if a.nige_shiro:
@@ -491,7 +548,7 @@ def main() -> None:
         if a.png and not a.png_only:
             for p in places:
                 make_png(a.date, p, marks["nerai"][p], data, a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"],
-                         a.zu_extra.split())
+                         a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []))
     finally:
         if data != str(a.pace_data or JRA / f"all_{ymd}.jsonl"):
             os.unlink(data)
