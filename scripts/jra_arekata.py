@@ -68,6 +68,7 @@ def pick_races(rows, since, n):
 
 def make(a):
     import jra_tenkai_zu as Z
+    Z.ZURE_HOSEI_NASHI = True   # 境(pos1≥0.67 など)は寄せる前の予想で決めてあるので、寄せない予想で測る
     from jra_hana_hikaku import sanitize
     from nankeiba.scraping.db_race import pace_of
     rows = list(Z.load_rows(a.data))

@@ -50,6 +50,7 @@
                       芝=4角前2/3(相対0.67以内、pos では 0.33以上)、ダ=4角前1/2 の中で予想の上がり最上位を赤1頭にして理由に「（補い）」
   --juushou-old       重賞の芝の白(中団〜後ろの上がり上位を白の先頭に必ず)を東京・京都には入れない(前のとおり。2026-12-01〜は全場)
   --zu-extra          図だけに足す jra_tenkai_zu.py の引数(例 "--circle2-one --legend-white 相手")
+  --zure-hosei-nashi  展開図の予想の前後の端を真ん中へ寄せない(jra_tenkai_zu.py に渡す。前のとおり)
   --kankaku-nashi     理由の欄に赤白の馬の「前走からの日数・当日の増減・斤量」を書かず、図の「休み明け」の札も出さない(前のとおり)。
                       既定(2026-12-12〜)は書く。前走から180日を超える馬は「(休み明け)」。表示だけで、赤白の選び方は1頭も変えない
                       (南関ルール1: 間隔の浮いた馬を主観で切らない)。前走は data/jra/races.jsonl のその日より前でいちばん近い走
@@ -474,6 +475,8 @@ def main() -> None:
     ap.add_argument("--zu-extra", default="")
     ap.add_argument("--no-oginai", action="store_true")
     ap.add_argument("--juushou-old", action="store_true")
+    ap.add_argument("--zure-hosei-nashi", action="store_true",
+                    help="展開図の予想の前後の端を縮めない(jra_tenkai_zu.py --zure-hosei-nashi。2026-12-12 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
                     help="理由の欄に赤白の馬の間隔・増減・斤量(180日超は「休み明け」)を書かない(2026-12-12 より前の形)。"
                          "図の「休み明け」の札も出さない(jra_tenkai_zu.py --kankaku-nashi)")
@@ -495,7 +498,8 @@ def main() -> None:
     force, drop = parse_hand(a.force), {k: {int(x) for x in v.split(",") if x.strip().isdigit()} for k, v in parse_hand(a.drop).items()}
     try:
         for p in places:
-            zu_args = a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"]
+            zu_args = (a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"]) \
+                + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else [])
             if a.png_only:
                 make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []))
                 continue
@@ -547,7 +551,8 @@ def main() -> None:
             print("→", marks_p)
         if a.png and not a.png_only:
             for p in places:
-                make_png(a.date, p, marks["nerai"][p], data, a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"],
+                make_png(a.date, p, marks["nerai"][p], data, (a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"])
+                         + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []),
                          a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []))
     finally:
         if data != str(a.pace_data or JRA / f"all_{ymd}.jsonl"):

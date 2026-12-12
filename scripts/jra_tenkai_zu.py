@@ -259,10 +259,42 @@ def build(past: dict, waku: dict, *, place: str, dist: int, surface: str, baba: 
     if not JOUKEN_USHIRO and mark_jouken_nashi(rows, past, dist=dist, surface=surface):
         rk = {r["ub"]: i + 1 for i, r in enumerate(sorted([r for r in rows if r["ag"] is not None],
                                                          key=lambda r: (r["ag"], -r["nag"], r["ub"])))}
+    if not ZURE_HOSEI_NASHI:
+        shrink_ends(rows)
     if ZENSO_MAE:
         mark_zenso_mae(rows, past)
     mark_kouho(rows, place=place, dist=dist, surface=surface)
     return fc, rows, rk
+
+
+ZURE_HOSEI_NASHI = False   # --zure-hosei-nashi: 予想の前後の端を縮めない(2026-12-12 より前の形)
+ZURE_HOSEI_K = 0.2         # 中央(0.5)へ寄せる割合
+
+
+def shrink_ends(rows, k=None):
+    """予想の前後(pos1・pos。1=前)を、鞍の真ん中(0.5)へ k の割合だけ寄せる(帯の端を縮める)。順位は変わらない。
+    位置モデルの値は鞍ごとに 0〜1 に引き伸ばしてあるので、前の帯の馬は実際にはもっと後ろ、後ろの帯の馬はもっと前で運ぶ
+    (jra_zure.py: 予想の帯(4角)後ろの平均ずれ 11/29 −0.18・12/5 −0.30・12/12 −0.19、前は +0.18・+0.17・+0.13)。
+    k=0.2 は 12/12 の平均ずれ(後ろ −0.19・前 +0.13)の半分ほどになる大きさ(1日の数字に合わせ込まない)。
+    pos1・pos のある馬だけ(条件の材料なし・過去走なしは中団に置くので対象外)。pos3 は付け直す。"""
+    k = ZURE_HOSEI_K if k is None else k
+    for r in rows:
+        r["_zh"] = {key: r.get(key) for key in ("pos1", "pos")}   # 寄せる前の値(荒れ方・前◎差◎の札は寄せる前の値の境で決めてあるので、それに使う)
+        for key in ("pos1", "pos"):
+            if r.get(key) is not None:
+                r[key] = 0.5 + (r[key] - 0.5) * (1 - k)
+        if r.get("pos1") is not None and r.get("pos") is not None and "pos3" in r:
+            r["pos3"] = (r["pos1"] + r["pos"]) / 2
+
+
+def raw_pos(r, key):
+    """寄せる前(shrink_ends の前)の pos1・pos。寄せていなければ今の値。--zenso-mae で動かした馬は、その分も足す。"""
+    if "_zh" not in r or r["_zh"].get(key) is None or r.get(key) is None:
+        return r.get(key)
+    v = r["_zh"][key]
+    if r.get("zmae"):
+        v = min(1.0, max(0.0, v + r["zmae"]["s"]))
+    return v
 
 
 ZENSO_MAE = False   # --zenso-mae: 前走の1角が予想1角よりはっきり前の馬を前に寄せる(試し。既定はオフ)
@@ -1313,7 +1345,7 @@ def arekata_fuda(fc, rows, surface, n) -> list:
     if ARE_OFF:
         return []
     from jra_arekata import fuda
-    hs = [{"ub": r["ub"], "pos1": r.get("pos1"), "outer": r.get("outer_score"), "nige": r.get("nige"),
+    hs = [{"ub": r["ub"], "pos1": raw_pos(r, "pos1"), "outer": r.get("outer_score"), "nige": r.get("nige"),
            "kouho": r.get("kouho") or []} for r in rows]
     return fuda(fc.pace if getattr(fc, "q", None) else None, hs, surface, n)
 
@@ -1696,9 +1728,9 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
             tag += '<span class="klane">内◎</span>'
         td = getattr(fc, "today", None)
         if td and td["n"] >= 6 and r.get("pos") is not None:
-            if td["front"] >= td["front0"] + 0.15 and r["pos"] >= 2 / 3:
+            if td["front"] >= td["front0"] + 0.15 and raw_pos(r, "pos") >= 2 / 3:
                 tag += '<span class="klane">前◎</span>'
-            elif td["front"] <= td["front0"] - 0.15 and r["pos"] <= 1 / 2:
+            elif td["front"] <= td["front0"] - 0.15 and raw_pos(r, "pos") <= 1 / 2:
                 tag += '<span class="klane">差◎</span>'
         tag += kb_tag_html(r["ub"], r["name"])
         if r.get("zmae"):   # --zenso-mae で前に寄せた馬(小さな札)
@@ -2521,6 +2553,8 @@ def main() -> None:
     ap.add_argument("--no-jiten", action="store_true",
                     help="各鞍の下の「データ: 11/15 東京 8Rまでの結果を反映」(当日の結果が何Rまで入っていたか)を出さない")
     ap.add_argument("--aite-label", default="相手候補", help="白丸の凡例の言葉(既定「相手候補」)")
+    ap.add_argument("--zure-hosei-nashi", action="store_true",
+                    help="予想の前後(1角・4角)の端を真ん中へ寄せない(2026-12-12 より前の形。既定は 0.2 だけ寄せる)")
     ap.add_argument("--kankaku-nashi", action="store_true",
                     help="丸を付けた馬に「休み明けN日」(前走から180日超)の札を出さない(2026-12-12 より前の形)")
     ap.add_argument("--circle-each", action="store_true", help="赤丸を1頭ずつ付ける(まとめて1つにしない)")
@@ -2552,8 +2586,9 @@ def main() -> None:
     STYLE = a.style
     global BASE_DAY, BASE_BABA, BASE_DAY_DIRT, BASE_BABA_DIRT, BASE_NOCLASS, BASE_CLASS1, SHOW_KIKOU, CIRCLE_EACH
     CIRCLE_EACH = a.circle_each
-    global KANKAKU_NASHI
+    global KANKAKU_NASHI, ZURE_HOSEI_NASHI
     KANKAKU_NASHI = a.kankaku_nashi
+    ZURE_HOSEI_NASHI = a.zure_hosei_nashi
     global SHOW_TREND, KAKO_OLD
     SHOW_TREND = not a.no_trend
     KAKO_OLD = a.kako_old
