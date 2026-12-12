@@ -95,7 +95,7 @@ def yosou_ichi(rows: list[dict]) -> dict[int, dict]:
             if r.get(k) is not None:
                 f = r[k]
             elif naka and to_mid(r):
-                f = r["furui"].get(k, fv) if r.get("furui") else fv
+                f = Z.nashi_mid(r, fv, k)
             else:
                 j = spread.index(r)
                 f = (0.9 - 0.8 * j / max(1, len(spread) - 1)) if len(spread) > 1 else 0.0
@@ -129,6 +129,7 @@ def measure(data_path: str, date: str, places: list[str] | None) -> list[dict]:
     races = day_races(data_path, date, places)
     key = "<jra_zure:%s:%s>" % (data_path, date)
     Z._ROWS_CACHE[key] = mae_no_data(Z.load_rows(data_path), date)
+    Z._JK_DATA = key
     out = []
     for d in races:
         past, waku, name, info, klass, _, place, jockeys = Z.from_data(key, d["race_id"])
@@ -292,6 +293,7 @@ def main() -> None:
     ap.add_argument("--jockey-stats", help="騎手の集計(jra_tenkai_zu.py の --jockey-stats と同じ)。その日より前で作ったものを渡す")
     # 図と同じ設定で予想を作るためのフラグ(jra_tenkai_zu.py と同じ名前・同じ意味)
     ap.add_argument("--zenso-mae", action="store_true", help="jra_tenkai_zu.py の --zenso-mae と同じ")
+    ap.add_argument("--nashi-kishu-nashi", action="store_true", help="jra_tenkai_zu.py の --nashi-kishu-nashi と同じ")
     ap.add_argument("--zure-hosei-nashi", action="store_true", help="jra_tenkai_zu.py の --zure-hosei-nashi と同じ(端を縮めない予想で測る)")
     ap.add_argument("--nashi-ushiro", action="store_true", help="jra_tenkai_zu.py の --nashi-ushiro と同じ")
     ap.add_argument("--jouken-ushiro", action="store_true", help="jra_tenkai_zu.py の --jouken-ushiro と同じ")
@@ -299,6 +301,7 @@ def main() -> None:
     a = ap.parse_args()
     Z.ZENSO_MAE, Z.NASHI_USHIRO, Z.JOUKEN_USHIRO, Z.FURUI_NASHI = a.zenso_mae, a.nashi_ushiro, a.jouken_ushiro, a.furui_nashi
     Z.ZURE_HOSEI_NASHI = a.zure_hosei_nashi
+    Z.NASHI_KISHU_NASHI = a.nashi_kishu_nashi
     if a.jockey_stats:
         Z.JOCKEY_STATS, Z._JK = Path(a.jockey_stats), None
     places = [p for p in a.place.split(",") if p] or None

@@ -287,6 +287,46 @@ def shrink_ends(rows, k=None):
             r["pos3"] = (r["pos1"] + r["pos"]) / 2
 
 
+NASHI_KISHU_NASHI = False   # --nashi-kishu-nashi: 材料なしの馬を中団(中央値)のまま置く(騎手の位置取りで前後に振らない)
+NASHI_KISHU_B = 0.9         # 騎手のふだんの1角の相対位置(0=先頭)が平均(0.46)より 0.1 前なら 0.09 前に置く
+NASHI_KISHU_MEAN = 0.46
+_JK_POS: dict = {}
+
+
+def kishu_ichi(jockey):
+    """騎手の、その鞍の日付より前の騎乗の1角の相対位置(0=先頭)の平均。データ(_DATA_PATH)の全頭そろった走だけ・10騎乗以上。"""
+    me = globals().get("ME_RACE")
+    dp = globals().get("_JK_DATA") or globals().get("_DATA_PATH")   # jra_zure.py は _JK_DATA に当日の結果を消したデータの鍵を入れる
+    if not jockey or not me or not dp:
+        return None
+    key = (dp, me["date"])
+    if key not in _JK_POS:
+        acc = {}
+        for d in load_rows(dp):
+            if d["date"] >= me["date"] or d.get("chiiki"):
+                continue
+            n = d.get("field_size") or len(d["result"])
+            for x in d["result"]:
+                if x.get("corner_pos") and x.get("jockey") and n > 1 and x.get("full", True):
+                    acc.setdefault(x["jockey"], []).append((x["corner_pos"][0] - 1) / (n - 1))
+        _JK_POS[key] = {j: st.mean(v) for j, v in acc.items() if len(v) >= 10}
+    return _JK_POS[key].get(jockey)
+
+
+def nashi_mid(r, fv, k):
+    """中団に置く馬の前後(1=前)。古い材料はその走の位置。材料なし(過去走なし。条件の材料なしは除く)は、
+    中央値 fv から騎手のふだんの1角の位置取りの分だけ前後に振る(jra_zure: 材料なしの実際の1角と騎手の平均位置の相関が
+    11/29 +0.42・12/5 +0.67・12/12 +0.35。傾きは 12/12 の 1.86 の半分ほど)。--nashi-kishu-nashi で中央値のまま。"""
+    if r.get("furui"):
+        return r["furui"].get(k, fv)
+    if NASHI_KISHU_NASHI or r.get("jnashi") or fv is None:
+        return fv
+    jm = kishu_ichi(r.get("jockey"))
+    if jm is None:
+        return fv
+    return min(1.0, max(0.0, fv - NASHI_KISHU_B * (jm - NASHI_KISHU_MEAN)))
+
+
 def raw_pos(r, key):
     """寄せる前(shrink_ends の前)の pos1・pos。寄せていなければ今の値。--zenso-mae で動かした馬は、その分も足す。"""
     if "_zh" not in r or r["_zh"].get(key) is None or r.get(key) is None:
@@ -1666,7 +1706,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     to_mid = lambda r: bool(r.get("jnashi")) or not NASHI_USHIRO  # noqa: E731
     naka = len(known_k) >= 2 and any(to_mid(r) for r in nod)
     # 古い材料(r["furui"]、mark_furui)の馬は中央値でなく、2年以内の古い走の実際の位置に置く(--furui-nashi なら付かない)
-    furui_f = lambda r, fv: r["furui"].get(k, fv) if r.get("furui") else fv  # noqa: E731
+    furui_f = lambda r, fv: nashi_mid(r, fv, k)  # noqa: E731
 
     def place(mid):
         lanes, cells = [], []
@@ -2553,6 +2593,8 @@ def main() -> None:
     ap.add_argument("--no-jiten", action="store_true",
                     help="各鞍の下の「データ: 11/15 東京 8Rまでの結果を反映」(当日の結果が何Rまで入っていたか)を出さない")
     ap.add_argument("--aite-label", default="相手候補", help="白丸の凡例の言葉(既定「相手候補」)")
+    ap.add_argument("--nashi-kishu-nashi", action="store_true",
+                    help="材料なしの馬を前のとおり中団(中央値)に置く(騎手のふだんの1角の位置取りで前後に振らない)")
     ap.add_argument("--zure-hosei-nashi", action="store_true",
                     help="予想の前後(1角・4角)の端を真ん中へ寄せない(2026-12-12 より前の形。既定は 0.2 だけ寄せる)")
     ap.add_argument("--kankaku-nashi", action="store_true",
@@ -2586,7 +2628,8 @@ def main() -> None:
     STYLE = a.style
     global BASE_DAY, BASE_BABA, BASE_DAY_DIRT, BASE_BABA_DIRT, BASE_NOCLASS, BASE_CLASS1, SHOW_KIKOU, CIRCLE_EACH
     CIRCLE_EACH = a.circle_each
-    global KANKAKU_NASHI, ZURE_HOSEI_NASHI
+    global KANKAKU_NASHI, ZURE_HOSEI_NASHI, NASHI_KISHU_NASHI
+    NASHI_KISHU_NASHI = a.nashi_kishu_nashi
     KANKAKU_NASHI = a.kankaku_nashi
     ZURE_HOSEI_NASHI = a.zure_hosei_nashi
     global SHOW_TREND, KAKO_OLD
