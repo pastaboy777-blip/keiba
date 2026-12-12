@@ -1,5 +1,6 @@
 # 過去走0本の馬の置き方を3年分で試す（CLAUDE.md ルール117の★・ルール22）。
 #   python3 scripts/ana/ev_nashi.py [--ven 船橋|大井] [--only K12|3]
+#   python3 scripts/ana/ev_nashi.py --ven 船橋|大井 --coef   # 本番の係数を nashi_coef.json に書く（tenkai_zu.py の VEN_NASHI が読む）
 #   K … 0本の馬のずれの内訳／1 … スタートの図の案／2 … 直線の図の案／3 … 枠＋騎手の傾きの山と鞍ごとの対の t
 # ★ 結果（2026-12-12・notes/live/zure_funa_202612.md）── 2場×2図×15通り＝60通り。
 #   「平均＋枠＋騎手（反対の半分で回帰）」が4つ（船橋/大井×スタート/直線）とも4通りを通った。
@@ -135,6 +136,20 @@ def xreg(races, choku, cols):
     return out
 
 
+def fitall(races, choku, cols):
+    """本番用 ── 評価の鞍すべて（2025/06〜・両半分）で xreg と同じ回帰。"""
+    key = 'a4' if choku else 'a1'
+    X, Y = [], []
+    for R in races:
+        if len([h for h in R['H'] if h[key] is not None]) < 5: continue
+        for h in R['H']:
+            if zero(h) and h[key] is not None:
+                f = feats(h, R)
+                X.append([1.0] + [f[c_] for c_ in cols]); Y.append(h[key])
+    b, *_ = np.linalg.lstsq(np.array(X), np.array(Y), rcond=None)
+    return [round(float(x), 6) for x in b], len(Y)
+
+
 def opp(R): return 1 if H1(R) else 0      # 前半の鞍には後半（[1]）の表を使う
 
 
@@ -241,6 +256,19 @@ if __name__ == '__main__':
     races = pickle.load(open(cache, 'rb')) if os.path.exists(cache) else Z.prep()
     vs = Z.VS[VEN]
     print(VEN, len(races), '鞍')
+    if '--coef' in a:        # 本番の係数（案6・傾き×1.0）を nashi_coef.json に足す／書き換える
+        import json
+        fn = os.path.join(HERE, 'nashi_coef.json')
+        J = json.load(open(fn)) if os.path.exists(fn) else {}
+        cols = ['w', 'j', 'jn', 'az']
+        for choku in (False, True):
+            b, n = fitall(races, choku, cols)
+            J['%s|%s' % (VEN, '直線' if choku else 'スタート')] = dict(cols=['const'] + cols, b=b, n=n,
+                                                                      days='%s-%s' % (races[0]['day'], races[-1]['day']))
+            print('  %s %s n=%d b=%s' % (VEN, '直線' if choku else 'スタート', n, b))
+        json.dump(J, open(fn, 'w'), ensure_ascii=False, indent=1, sort_keys=True)
+        print('->', fn)
+        sys.exit()
     if 'K' in ONLY:
         kakunin(races, vs)
     tot = {}
