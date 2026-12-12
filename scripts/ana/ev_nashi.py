@@ -1,6 +1,7 @@
 # 過去走0本の馬の置き方を3年分で試す（CLAUDE.md ルール117の★・ルール22）。
 #   python3 scripts/ana/ev_nashi.py [--ven 船橋|大井] [--only K12|3]
 #   python3 scripts/ana/ev_nashi.py --ven 船橋|大井 --coef   # 本番の係数を nashi_coef.json に書く（tenkai_zu.py の VEN_NASHI が読む）
+#   python3 scripts/ana/ev_nashi.py --ven 川崎 --coef --coef-out nashi_coef_kawa.json   # 川崎（2026-12-12）は別のファイルに
 #   K … 0本の馬のずれの内訳／1 … スタートの図の案／2 … 直線の図の案／3 … 枠＋騎手の傾きの山と鞍ごとの対の t
 # ★ 結果（2026-12-12・notes/live/zure_funa_202612.md）── 2場×2図×15通り＝60通り。
 #   「平均＋枠＋騎手（反対の半分で回帰）」が4つ（船橋/大井×スタート/直線）とも4通りを通った。
@@ -259,6 +260,8 @@ if __name__ == '__main__':
     if '--coef' in a:        # 本番の係数（案6・傾き×1.0）を nashi_coef.json に足す／書き換える
         import json
         fn = os.path.join(HERE, 'nashi_coef.json')
+        if '--coef-out' in a:    # 2026-12-12 川崎は別のファイル（nashi_coef_kawa.json）に書く。nashi_coef.json は触らない
+            fn = os.path.join(HERE, a[a.index('--coef-out') + 1])
         J = json.load(open(fn)) if os.path.exists(fn) else {}
         cols = ['w', 'j', 'jn', 'az']
         for choku in (False, True):

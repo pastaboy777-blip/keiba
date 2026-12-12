@@ -990,6 +990,20 @@ _NCOEF = None
 VEN_IPPON = {('船橋', True): 1.0}     # (場, 直線の図か) → kn
 IPPON_OLD = False
 
+# ★ 2026-12-12、川崎3年分（harvest_kawa3y・`ev_kawa.py`）で、大井・船橋で入れた場別の項を川崎にも当てて測った。
+#   川崎 2025/06〜 1,151鞍（前半504・後半647）。採る条件はこれまでと同じ（4通りとも ずれ↓・先頭↓なし・値の山がある）。
+#   通ったもの（main() で `--kawa3y-old` が無いときだけ表に足す）──
+#   ① VEN_OTHER['川崎'] = 0.4（スタートの図・地点の違う走を重み0.4で混ぜる。w 0.2〜0.6 がすべて通った）
+#   ② VEN_MAP['川崎']（スタートの図・同じ地点の走が無い馬は他地点の角で代用）
+#   ③ VEN_JKMID1['川崎']（**スタートの図**の中団 0.4〜0.7 の馬に騎手の最初の角の平均 ×0.15。w 0.1〜0.2 が通り 0.3 で先頭↓）
+#   ④ VEN_NASHI に ('川崎', 直線)（人気なしの過去走0本を平均＋枠＋騎手。係数は nashi_coef_kawa.json。×0.5〜1.5 が通った）
+#   通らなかったもの ── smx/k1（ルール107）・大敗の重み（109）・過去走の流れ（114②。0.04 だけ通る孤立点）・
+#   直線の図の中団騎手・スタートの図の過去走0本（×1.0 だけの孤立点）・走1本（122）。
+#   `--kawa3y-old` で ①〜④ をまとめて止める（＝直す前とバイト単位で同じ）。
+VEN_JKMID1 = {}          # スタートの図の中団騎手（場 → dict(w, lo, hi)）。main() で川崎を足す
+KAWA3Y_OLD = False
+KAWA3Y = dict(other=0.4, jkmid1=dict(w=0.15, lo=0.4, hi=0.7))
+
 
 def _ippon(jk, waku, ven):
     """位置を1本の走から出している馬（人気なし）を寄せる先と重み。使わない場・図・口では None。"""
@@ -998,10 +1012,7 @@ def _ippon(jk, waku, ven):
     if IPPON_OLD or OLD_C4 or POS_MEDIAN or not NINMIX or kn is None:
         return None
     if _NCOEF is None:
-        try:
-            _NCOEF = json.load(open(os.path.join(HERE, 'nashi_coef.json')))
-        except Exception:
-            _NCOEF = {}
+        _NCOEF = _load_ncoef()
     c = _NCOEF.get('%s|%s' % (ven, '直線' if CHOKU else 'スタート'))
     if not c:
         return None
@@ -1011,6 +1022,21 @@ def _ippon(jk, waku, ven):
     if j is not None:
         v += b['j'] * (j - 0.5) + b['jn']
     return (v, kn / (1.0 + kn))
+
+
+def _load_ncoef():
+    """nashi_coef.json（船橋・大井）に、川崎の係数 nashi_coef_kawa.json を足して読む（--kawa3y-old のときは足さない）。"""
+    try:
+        J = json.load(open(os.path.join(HERE, 'nashi_coef.json')))
+    except Exception:
+        J = {}
+    if not KAWA3Y_OLD:
+        try:
+            for k, v in json.load(open(os.path.join(HERE, 'nashi_coef_kawa.json'))).items():
+                J.setdefault(k, v)
+        except Exception:
+            pass
+    return J
 
 
 def _jk_senko(jk):
@@ -1032,10 +1058,7 @@ def _nashi(jk, waku, ven):
     if NASHI_OLD or OLD_C4 or POS_MEDIAN or not NINMIX or (ven, bool(CHOKU)) not in VEN_NASHI:
         return None
     if _NCOEF is None:
-        try:
-            _NCOEF = json.load(open(os.path.join(HERE, 'nashi_coef.json')))
-        except Exception:
-            _NCOEF = {}
+        _NCOEF = _load_ncoef()
     c = _NCOEF.get('%s|%s' % (ven, '直線' if CHOKU else 'スタート'))
     if not c:
         return None
@@ -1076,6 +1099,19 @@ def _jkm(jk, ven):
     if v is None:
         return None
     return (c['w'], c['lo'], c['hi'], v)
+
+
+def _jkm1(jk, ven):
+    """③（川崎のスタートの図）中団の馬に足す騎手の項。使わない場・口では None。"""
+    c = None if (JKMID_OLD or OLD_C4 or POS_MEDIAN or not NINMIX) else VEN_JKMID1.get(ven)
+    if not c:
+        return None
+    v = _jk_senko(jk)
+    if v is None:
+        return None
+    return (c['w'], c['lo'], c['hi'], v)
+
+
 _HV = {}            # (場, YYYYMMDD) → [(距離, 馬名の集合, 前3F, 馬場)]
 _HDIR = {'大井': [('harvest_ooi3y', 'ooi', 8), ('harvest', 'ooi', 4)],
          '船橋': [('harvest_funa3y', 'funa', 8), ('harvest', 'fun', 4)],
@@ -1325,7 +1361,7 @@ def row_of(h, dist, od, ven=None):
                                ipn=_ippon(h.get('jk') or o.get('jk'), waku, ven)) if CHOKU
                      else _mix(_start_p(c1, c4, ven, c1w, c4w, oc[0] if oc else None), None,
                                (o.get('nin') or h.get('nin')), False, (oc[1] if oc else (len(c1) or len(c4))), dd, waku,
-                               (_vs(ven) or {}).get('k1'))),
+                               (_vs(ven) or {}).get('k1'), jkm=_jkm1(h.get('jk') or o.get('jk'), ven))),
                 # ★ --age で2枚の図の順位を比べるために、両方の代表値を持たせる。
                 #   図のxを決めている式と同じ（pos の行の通り）。
                 pos_c1=(pos_of(c1) if c1 else (pos_of(c4) if c4 else None)),
@@ -1867,6 +1903,14 @@ def main():
     JKMID_OLD = '--jkmid-old' in a    # ルール116 ② 中団の馬に騎手の項（船橋の直線の図）を使わない
     NASHI_OLD = '--nashi-old' in a    # 過去走0本の馬を平均＋枠＋騎手に置く（人気なしの図・VEN_NASHI）を使わない
     IPPON_OLD = '--ippon-old' in a    # 1本の走から位置を出す馬を平均＋枠＋騎手へ寄せる（人気なし・VEN_IPPON）を使わない
+    # ★ 2026-12-12 川崎3年分で通った項（上の KAWA3Y の★）。`--kawa3y-old` でまとめて止める。
+    global KAWA3Y_OLD, VEN_OTHER, VEN_MAP, VEN_JKMID1, VEN_NASHI
+    KAWA3Y_OLD = '--kawa3y-old' in a
+    if not KAWA3Y_OLD:
+        VEN_OTHER = dict(VEN_OTHER, 川崎=KAWA3Y['other'])
+        VEN_MAP = dict(VEN_MAP, 川崎=True)
+        VEN_JKMID1 = dict(VEN_JKMID1, 川崎=KAWA3Y['jkmid1'])
+        VEN_NASHI = VEN_NASHI | {('川崎', True)}
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))

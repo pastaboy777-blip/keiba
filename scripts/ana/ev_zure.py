@@ -95,7 +95,8 @@ def prep():
 
 
 VS = {'船橋': dict(smx=0.8, k1=1.0, kin=None, other=None, pz=None),
-      '大井': dict(smx=1.0, k1=1.5, kin=(0.6, 0.7), other=0.4, pz=0.04)}
+      '大井': dict(smx=1.0, k1=1.5, kin=(0.6, 0.7), other=0.4, pz=0.04),
+      '川崎': dict(smx=1.0, k1=1.5, kin=None, other=None, pz=None)}     # 川崎は共通の式（2026-12-12）
 
 
 def prior(nin): return 0.22 + 0.044 * (min(int(nin), 12) - 1)

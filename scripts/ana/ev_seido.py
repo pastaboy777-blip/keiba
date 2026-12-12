@@ -50,7 +50,8 @@ def prep():
 
 
 # ── 図の式（tenkai_zu.row_of / _mix / _start_p の写し）
-VS = {'船橋': dict(smx=0.8, k1=1.0, kin=None), '大井': dict(smx=1.0, k1=1.5, kin=(0.6, 0.7))}
+VS = {'船橋': dict(smx=0.8, k1=1.0, kin=None), '大井': dict(smx=1.0, k1=1.5, kin=(0.6, 0.7)),
+      '川崎': dict(smx=1.0, k1=1.5, kin=None)}     # 川崎は共通の式（2026-12-12）
 
 
 def prior(nin): return 0.22 + 0.044 * (min(int(nin), 12) - 1)

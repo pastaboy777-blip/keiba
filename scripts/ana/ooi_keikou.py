@@ -5,6 +5,7 @@
 既定のフォルダは harvest_ooi3y/（ooi3y.py が集めた大井3年ぶん）。
 ★ 2026-12-04 `--ven 船橋` を足した（フォルダ harvest_funa3y/・ファイル funa*_res.json）。
   付けなければ大井で、出力は前とバイト単位で同じ。
+★ 2026-12-12 `--ven 川崎` を足した（フォルダ harvest_kawa3y/・ファイル kawa*_res.json）。
 
 ★ 2026-11-26、ユーザーの依頼 ──「過去3年分　大井競馬の展開隊列図　データ取って！」
   「スタートと直線の2枚ね。ラップと位置と馬券になった馬のポジション」
@@ -89,7 +90,8 @@ def fix_nin(rows):
         r["nin"] = k
 
 
-VENUES = {"大井": ("ooi", "harvest_ooi3y"), "船橋": ("funa", "harvest_funa3y")}
+VENUES = {"大井": ("ooi", "harvest_ooi3y"), "船橋": ("funa", "harvest_funa3y"),
+          "川崎": ("kawa", "harvest_kawa3y")}
 
 
 def load(folder, pfx="ooi"):

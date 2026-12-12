@@ -24,6 +24,7 @@ Z.VEN = VEN
 
 # いまの図（ルール116まで）
 BASE = {'大井': {False: dict(map=('back', 1.0, 'daiyo')), True: {}},
+        '川崎': {False: {}, True: {}},     # 川崎は共通の式（2026-12-12）
         '船橋': {False: {}, True: dict(mid=('jk', .3, .4, .7))}}
 
 prior0 = Z.prior

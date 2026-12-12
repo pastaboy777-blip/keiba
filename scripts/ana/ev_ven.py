@@ -4,6 +4,8 @@
 # ★ リークなし ── 過去走はその日より前の走だけ。rows は馬番順に並べ直してから選ぶ（ルール91）。
 # ★ 過去走は harvest_ooi3y / harvest_funa3y / harvest（2026年の南関4場）を合わせて引く。
 #   川崎・浦和は2026年しか無いので、2025年の鞍は他場の過去走が欠ける（大井・船橋の走は引ける）。
+# ★ 2026-12-12 `--ven 川崎` のときだけ harvest_kawa3y（川崎3年分）も足す。大井・船橋の基準の数字を変えないため、
+#   ほかの場の評価には足さない（足すと 2023/12〜2025 の川崎の走が過去走に入り、大井・船橋の数字が少し動く）。
 import sys, os, glob, re, json, statistics as st, collections
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -20,12 +22,13 @@ NCOR = {('大井', 1000): 2, ('大井', 1200): 2, ('大井', 1400): 3, ('大井'
         ('浦和', 800): 2, ('浦和', 1300): 4, ('浦和', 1400): 4, ('浦和', 1500): 4, ('浦和', 2000): 4,
         ('船橋', 1000): 2, ('船橋', 1200): 3, ('船橋', 1500): 4, ('船橋', 1600): 4,
         ('船橋', 1700): 4, ('船橋', 1800): 4, ('船橋', 2200): 6, ('船橋', 2400): 6}
-PF = {'ooi': '大井', 'fun': '船橋', 'funa': '船橋', 'kaw': '川崎', 'ura': '浦和'}
+PF = {'ooi': '大井', 'fun': '船橋', 'funa': '船橋', 'kaw': '川崎', 'kawa': '川崎', 'ura': '浦和'}
 
 
 def load_all():
     seen, out = set(), []
     srcs = [('harvest_ooi3y', 'ooi'), ('harvest_funa3y', 'funa')] + \
+           ([('harvest_kawa3y', 'kawa')] if VEN == '川崎' else []) + \
            [('harvest', p) for p in ('ooi', 'fun', 'kaw', 'ura')]
     for d, p in srcs:
         for r in K.load(os.path.join(HERE, d), p):

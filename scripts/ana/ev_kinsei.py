@@ -38,7 +38,8 @@ def prep(VEN):
     return races
 
 
-VS = {'船橋': dict(smx=0.8, k1=1.0), '大井': dict(smx=1.0, k1=1.5)}
+VS = {'船橋': dict(smx=0.8, k1=1.0), '大井': dict(smx=1.0, k1=1.5),
+      '川崎': dict(smx=1.0, k1=1.5)}     # 川崎は共通の式（2026-12-12）
 WET = {'重', '不良', '不'}
 
 def prior(nin): return 0.22 + 0.044 * (min(int(nin), 12) - 1)

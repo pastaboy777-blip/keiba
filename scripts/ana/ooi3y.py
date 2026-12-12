@@ -29,7 +29,11 @@ sys.path.insert(0, HERE)
 import harvest as H
 
 # 場 → （楽天の場コード, ラベルの頭, 置き場所）。既定は大井。
-VENUES = {"大井": ("20", "ooi", "harvest_ooi3y"), "船橋": ("19", "funa", "harvest_funa3y")}
+# ★ 2026-12-12 に川崎も足した（`--ven 川崎`・harvest_kawa3y/・ラベル kawaYYYYMMDD・場コード21）。
+#   場コード 21＝川崎 は 12/14 の base16 2026121421351001 が成績頁「第10回 川崎競馬 第1日」であることで確かめた。
+#   （--help に出る文は変えていない。--ven を付けなければ前とまったく同じ）
+VENUES = {"大井": ("20", "ooi", "harvest_ooi3y"), "船橋": ("19", "funa", "harvest_funa3y"),
+          "川崎": ("21", "kawa", "harvest_kawa3y")}
 VEN = sys.argv[sys.argv.index("--ven") + 1] if "--ven" in sys.argv else "大井"
 JYO, PFX, DIR = VENUES[VEN]
 OUT = os.path.join(HERE, DIR)
@@ -116,7 +120,7 @@ def update():
         subprocess.run([py, os.path.join(HERE, "ooi_keikou.py"),
                         "--json", os.path.join(HERE, "ooi3y_page", "keikou.json"),
                         "--jkjson", os.path.join(HERE, "jk_ninhi_ooi.json")], check=True)
-    else:   # 船橋 … funa3y_page/keikou.json だけ（騎手の人気比の札は大井だけの口）
+    else:   # 船橋・川崎 … <pfx>3y_page/keikou.json だけ（騎手の人気比の札は大井だけの口）
         os.makedirs(os.path.join(HERE, PFX + "3y_page"), exist_ok=True)
         subprocess.run([py, os.path.join(HERE, "ooi_keikou.py"), "--ven", VEN,
                         "--json", os.path.join(HERE, PFX + "3y_page", "keikou.json")], check=True)
