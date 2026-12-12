@@ -59,6 +59,8 @@
   2つ付けると直す前とバイト単位で同じ。
 ★ 2026-12-12 人気の入っていない図（前日）の過去走0本の馬を、平均＋枠＋騎手（回帰）の値に置く
   （船橋の直線・大井のスタート・大井の直線。係数は nashi_coef.json＝`ev_nashi.py --coef`）。`--nashi-old` で止まる。
+★ 2026-12-12 船橋の直線の図（人気なし）で、位置を1本の走から出している馬を、上の過去走0本の置き場所へ半分寄せる
+  （VEN_IPPON・`ev_zure3.py`）。`--ippon-old` で止まる。
 
 ★ 2026-11-15、ユーザーの指示（見本のJRAの展開図と見比べて「いろいろ検証して」
   「足りないところ学んで」）で3つ入れた。中身はそれぞれ shima / pnum / baba_tag の★★。
@@ -977,6 +979,39 @@ VEN_NASHI = {('船橋', True), ('大井', False), ('大井', True)}     # (場, 
 NASHI_OLD = False
 _NCOEF = None
 
+# ★ 2026-12-12、開催ごとのずれ測定（ルール115）の上位条件「過去走1-2本」を3年分で直した（ルール82）。
+#   評価は `ev_zure3.py --ven 船橋|大井 --only 1|1b|1c`（ev_zure 系と同じ鞍・リークなし。基準はルール121まで）。
+#   3年分では過去走1-2本の馬は向きではなく散らばりが大きい（船橋 人気なしの直線 0.268／全体 0.239）。
+#   通ったのは船橋の直線の図の「人気なし（前日）で、位置を1本の走から出している馬を、
+#   過去走0本の馬の置き場所（VEN_NASHI と同じ 平均＋枠＋騎手。nashi_coef.json の 船橋|直線）へ kn/(1+kn) 寄せる」だけ。
+#     p = (1 − w) p + w v、w = kn/(1+kn)、kn = 1.0（＝半分ずつ）。人気が入っていれば効かない（人気の目安へ寄せるまま）。
+#   kn 0.5〜1.5 で人気なしの2通りは通り、1.0・1.5 が4通りとも通る（0.5・0.75 は人気ありの先頭が1鞍下がる）。
+#   船橋のスタート・大井の2図は通らなかった。`--ippon-old` で止まる。`--no-ninmix`・`--pos-median`・`--c4`／`--old` では効かない。
+VEN_IPPON = {('船橋', True): 1.0}     # (場, 直線の図か) → kn
+IPPON_OLD = False
+
+
+def _ippon(jk, waku, ven):
+    """位置を1本の走から出している馬（人気なし）を寄せる先と重み。使わない場・図・口では None。"""
+    global _NCOEF
+    kn = VEN_IPPON.get((ven, bool(CHOKU)))
+    if IPPON_OLD or OLD_C4 or POS_MEDIAN or not NINMIX or kn is None:
+        return None
+    if _NCOEF is None:
+        try:
+            _NCOEF = json.load(open(os.path.join(HERE, 'nashi_coef.json')))
+        except Exception:
+            _NCOEF = {}
+    c = _NCOEF.get('%s|%s' % (ven, '直線' if CHOKU else 'スタート'))
+    if not c:
+        return None
+    b = dict(zip(c['cols'], c['b']))
+    j = _jk_senko(jk)
+    v = b['const'] + b['w'] * (waku - 4.5) / 7.0
+    if j is not None:
+        v += b['j'] * (j - 0.5) + b['jn']
+    return (v, kn / (1.0 + kn))
+
 
 def _jk_senko(jk):
     """jk_senko.json の騎手の最初の角の平均（30騎乗以上）。引けなければ None。"""
@@ -1167,7 +1202,7 @@ def _prior(nin):
     return 0.22 + 0.044 * (min(int(nin), 12) - 1)
 
 
-def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None, adj=0.0, jkm=None):
+def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None, adj=0.0, jkm=None, ipn=None):
     if not NINMIX or p is None:
         return p
     if choku and p1 is not None:
@@ -1181,6 +1216,8 @@ def _mix(p, p1, nin, choku, n=None, dd=None, waku=None, k=None, adj=0.0, jkm=Non
         p += 0.06 * (waku - 4.5) / 7.0
     if jkm is not None and jkm[1] <= p <= jkm[2]:   # ルール116 ② 中団の馬に騎手の項（船橋の直線の図だけ）
         p += jkm[0] * (jkm[3] - 0.5)
+    if ipn is not None and not nin and n == 1:      # 上の VEN_IPPON の★（船橋の直線の図・人気なし・1本の走）
+        p = (1 - ipn[1]) * p + ipn[1] * ipn[0]
     if nin:
         if SHRINK and n:
             kk = SHRINK_K[choku] if k is None else k
@@ -1284,7 +1321,8 @@ def row_of(h, dist, od, ven=None):
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
                      else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
                                (o.get('nin') or h.get('nin')), True, len(c4) or len(c1), dd, adj=pza,
-                               jkm=_jkm(h.get('jk') or o.get('jk'), ven)) if CHOKU
+                               jkm=_jkm(h.get('jk') or o.get('jk'), ven),
+                               ipn=_ippon(h.get('jk') or o.get('jk'), waku, ven)) if CHOKU
                      else _mix(_start_p(c1, c4, ven, c1w, c4w, oc[0] if oc else None), None,
                                (o.get('nin') or h.get('nin')), False, (oc[1] if oc else (len(c1) or len(c4))), dd, waku,
                                (_vs(ven) or {}).get('k1'))),
@@ -1796,7 +1834,7 @@ def main():
     global CYO_KOTO
     global TAG_OLD
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
-    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD, KINSEI_OLD, OTHER_OLD, PZ_OLD, MAP_OLD, JKMID_OLD, NASHI_OLD
+    global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD, KINSEI_OLD, OTHER_OLD, PZ_OLD, MAP_OLD, JKMID_OLD, NASHI_OLD, IPPON_OLD
     # ★★ 2026-11-16、**直線の図**（上の CHOKU の★★）。ユーザーの指示 ──
     #   「スタートから1コーナー」と「直線」の2枚。2枚目がこれ。
     #   4角で隊列を組み、鞍によらず「左がゴール・上がラチ」で描く。
@@ -1828,6 +1866,7 @@ def main():
     MAP_OLD = '--map-old' in a        # ルール116 ① 他地点の角で代用（大井のスタートの図）を使わない
     JKMID_OLD = '--jkmid-old' in a    # ルール116 ② 中団の馬に騎手の項（船橋の直線の図）を使わない
     NASHI_OLD = '--nashi-old' in a    # 過去走0本の馬を平均＋枠＋騎手に置く（人気なしの図・VEN_NASHI）を使わない
+    IPPON_OLD = '--ippon-old' in a    # 1本の走から位置を出す馬を平均＋枠＋騎手へ寄せる（人気なし・VEN_IPPON）を使わない
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
