@@ -1787,6 +1787,16 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
                 _kd = kankaku_days(r["ub"])
                 if _kd is not None and _kd > YASUMI_DAYS:
                     tag += '<span class="knd" style="background:#7a3e00;color:#fff;font-size:9px">休み明け%d日</span>' % _kd
+        if not MAKEKATA_NASHI:   # 丸を付けた馬だけ、赤「届かず注意」・白「止まり注意」の札(表示だけ。--makekata-nashi で出さない)
+            _rn = globals().get("_CUR_RNO")
+            _col = "赤" if r["ub"] in CIRCLE.get(_rn, set()) else "白" if r["ub"] in CIRCLE2.get(_rn, set()) else ""
+            if _col:
+                _kn = sorted([x for x in rows if x.get("pos") is not None], key=lambda x: (-x["pos"], x["ub"]))
+                _o4 = {x["ub"]: i + 1 for i, x in enumerate(_kn)}
+                _mk = makekata(_col, r["ub"], _o4.get(r["ub"]), len(_kn), len(rows), rk.get(r["ub"]), len(rk))
+                if _mk:
+                    tag += '<span class="knd" style="background:%s;color:#fff;font-size:9px">%s</span>' % (
+                        "#8a1c1c" if _col == "赤" else "#4a4f5a", _mk)
         if r.get(k) is None:
             tag = (('<span class="knd" style="%s">古い材料</span>' % NASHI_STYLE) if (r.get("furui") and naka) else
                    ('<span class="knd" style="%s">条件の材料なし</span>' % NASHI_STYLE) if r.get("jnashi") else
@@ -1863,6 +1873,23 @@ def kankaku_days(ub):
     import datetime as _dt
     last = max(r["date"] for r in hs)
     return (_dt.date.fromisoformat(me["date"]) - _dt.date.fromisoformat(last)).days
+
+
+MAKEKATA_NASHI = False   # --makekata-nashi: 丸を付けた馬の「届かず注意」「止まり注意」の札を出さない(2026-12-14 より前の形)
+
+
+def makekata(color, ub, o4, nk, n, agr, nag):
+    """赤・白の「負け方」の札(表示だけ。赤白の選び方は変えない)。12/12・12/13 の2日、赤の負けは「間に合わず」と外回し、
+    白の負けは「止まった」「後ろから伸びず」が中心だった(jra_ichi_kyokusen.py --day の「赤・白で4着以下」)。
+    color "赤": 予想4角が後ろ1/3(o4 > nk×2/3)か、外枠(馬番 > 頭数×2/3)なら「届かず注意(後ろ/外枠/後ろ・外枠)」。
+    color "白": 予想4角が前1/3(o4 ≤ nk/3)で、予想上がり順位 agr が上がりのある nag 頭の下半分(agr > nag/2)なら「止まり注意」。
+    o4=予想4角の順位(1=前)・nk=予想の位置がある頭数・n=頭数。当たらなければ空文字。"""
+    if color == "赤":
+        why = [w for w, c in (("後ろ", o4 is not None and nk and o4 > nk * 2 / 3), ("外枠", n and ub > n * 2 / 3)) if c]
+        return "届かず注意(%s)" % "・".join(why) if why else ""
+    if color == "白" and o4 is not None and nk and o4 <= nk / 3 and agr is not None and nag and agr > nag / 2:
+        return "止まり注意"
+    return ""
 
 
 def ring_one(sel, W, LN, cls, flat=False):
@@ -2597,6 +2624,8 @@ def main() -> None:
                     help="材料なしの馬を前のとおり中団(中央値)に置く(騎手のふだんの1角の位置取りで前後に振らない)")
     ap.add_argument("--zure-hosei-nashi", action="store_true",
                     help="予想の前後(1角・4角)の端を真ん中へ寄せない(2026-12-12 より前の形。既定は 0.2 だけ寄せる)")
+    ap.add_argument("--makekata-nashi", action="store_true",
+                    help="丸を付けた馬に赤「届かず注意」・白「止まり注意」の札を出さない(2026-12-14 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
                     help="丸を付けた馬に「休み明けN日」(前走から180日超)の札を出さない(2026-12-12 より前の形)")
     ap.add_argument("--circle-each", action="store_true", help="赤丸を1頭ずつ付ける(まとめて1つにしない)")
@@ -2631,6 +2660,8 @@ def main() -> None:
     global KANKAKU_NASHI, ZURE_HOSEI_NASHI, NASHI_KISHU_NASHI
     NASHI_KISHU_NASHI = a.nashi_kishu_nashi
     KANKAKU_NASHI = a.kankaku_nashi
+    global MAKEKATA_NASHI
+    MAKEKATA_NASHI = a.makekata_nashi
     ZURE_HOSEI_NASHI = a.zure_hosei_nashi
     global SHOW_TREND, KAKO_OLD
     SHOW_TREND = not a.no_trend

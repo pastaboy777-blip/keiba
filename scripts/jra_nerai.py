@@ -55,6 +55,9 @@
   --kankaku-nashi     理由の欄に赤白の馬の「前走からの日数・当日の増減・斤量」を書かず、図の「休み明け」の札も出さない(前のとおり)。
                       既定(2026-12-12〜)は書く。前走から180日を超える馬は「(休み明け)」。表示だけで、赤白の選び方は1頭も変えない
                       (南関ルール1: 間隔の浮いた馬を主観で切らない)。前走は data/jra/races.jsonl のその日より前でいちばん近い走
+  --makekata-nashi    理由の欄に「／負け方 …」を書かず、図の札も出さない(前のとおり)。既定(2026-12-14〜)は、赤で予想4角が後ろ1/3か
+                      外枠(馬番が頭数の2/3より外)なら「届かず注意」、白で予想4角が前1/3かつ予想上がり順位が下半分なら「止まり注意」。
+                      表示だけで、赤白の選び方は1頭も変えない(12/12・12/13: 赤の負けは間に合わず・外回し、白の負けは止まった)
 
 marks に書く形(場ごと): {"circle": "R:赤;…", "circle2": "R:白;…", "circle_each": true,
   "races": {"R": {"k": "ダ1600", "red": [...], "white": [...], "why": "…"}}}。既にある鍵(red_mae など)は残す。
@@ -409,6 +412,22 @@ def kankaku_text(rno: int, red: list, white: list, info: dict) -> str:
     return ("／間隔 " + "、".join(parts)) if parts else ""
 
 
+def makekata_text(r: dict, red: list, white: list) -> str:
+    """理由の欄の後ろに足す「／負け方 ⑰届かず注意(後ろ)、⑥止まり注意」(表示だけ。赤白の選び方は変えない)。
+    決まりは jra_tenkai_zu.makekata と同じ(o4=予想4角の順位・上がり順位は build の rk)。当たる馬がいなければ空。"""
+    import jra_tenkai_zu as Z
+    hs = {h["ub"]: h for h in r["horses"]}
+    nag = sum(1 for h in r["horses"] if h.get("ag") is not None)
+    parts = []
+    for col, us in (("赤", red), ("白", [u for u in white if u not in red])):
+        for u in us:
+            h = hs.get(u) or {}
+            t = Z.makekata(col, u, h.get("o4"), r["n_known"], r["n"], h.get("ag"), nag)
+            if t:
+                parts.append(M[u] + t)
+    return ("／負け方 " + "、".join(parts)) if parts else ""
+
+
 def circ_str(races: dict, key: str) -> str:
     return ";".join(f"{r}:{','.join(map(str, v[key]))}" for r, v in sorted(races.items(), key=lambda kv: int(kv[0])) if v.get(key))
 
@@ -480,6 +499,8 @@ def main() -> None:
                     help="展開図の材料なしの馬を騎手の位置取りで振らない(jra_tenkai_zu.py --nashi-kishu-nashi)")
     ap.add_argument("--zure-hosei-nashi", action="store_true",
                     help="展開図の予想の前後の端を縮めない(jra_tenkai_zu.py --zure-hosei-nashi。2026-12-12 より前の形)")
+    ap.add_argument("--makekata-nashi", action="store_true",
+                    help="理由の欄に赤「届かず注意」・白「止まり注意」を書かず、図の札も出さない(2026-12-14 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
                     help="理由の欄に赤白の馬の間隔・増減・斤量(180日超は「休み明け」)を書かない(2026-12-12 より前の形)。"
                          "図の「休み明け」の札も出さない(jra_tenkai_zu.py --kankaku-nashi)")
@@ -504,7 +525,7 @@ def main() -> None:
             zu_args = (a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"]) \
                 + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else [])
             if a.png_only:
-                make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []))
+                make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []))
                 continue
             rows = dump_place(a.date, p, data, zu_args)
             soto, lab, grade = {}, {}, {}
@@ -536,6 +557,8 @@ def main() -> None:
                     x = dict(x, red=cur.get("red", []), white=cur.get("white", []), why=cur.get("why", x["why"]))
                 if not a.kankaku_nashi:   # 表示だけ(赤白は変えない)。手で見直した鞍の理由に前の間隔の欄があれば差し替える
                     x["why"] = re.sub(r"／間隔 .*$", "", x["why"]) + kankaku_text(rno, x["red"], x["white"], kk)
+                if not a.makekata_nashi:   # 表示だけ(赤白は変えない)。理由に前の負け方の欄があれば差し替える
+                    x["why"] = re.sub(r"／負け方 .*$", "", x["why"]) + makekata_text(r, x["red"], x["white"])
                 print(p, f"{rno:>2}R", x["k"], "赤", "".join(M[u] for u in x["red"]) or "—",
                       "白", "".join(M[u] for u in x["white"]) or "—", x["why"] + note)
                 if a.nige_shiro:
@@ -556,7 +579,7 @@ def main() -> None:
             for p in places:
                 make_png(a.date, p, marks["nerai"][p], data, (a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"])
                          + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else []),
-                         a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []))
+                         a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []))
     finally:
         if data != str(a.pace_data or JRA / f"all_{ymd}.jsonl"):
             os.unlink(data)
