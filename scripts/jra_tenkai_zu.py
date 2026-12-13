@@ -268,7 +268,9 @@ def build(past: dict, waku: dict, *, place: str, dist: int, surface: str, baba: 
 
 
 ZURE_HOSEI_NASHI = False   # --zure-hosei-nashi: 予想の前後の端を縮めない(2026-12-12 より前の形)
-ZURE_HOSEI_K = 0.2         # 中央(0.5)へ寄せる割合
+ZURE_HOSEI_K = 0.2         # 中央(0.5)へ寄せる割合(1角 pos1)
+ZURE_HOSEI_K4 = 0.3        # 4角 pos だけ強めに寄せる(2026-12-14〜)。--zure-hosei-k4-mae で ZURE_HOSEI_K(0.2)に戻す
+ZURE_HOSEI_K4_MAE = False
 
 
 def shrink_ends(rows, k=None):
@@ -276,13 +278,17 @@ def shrink_ends(rows, k=None):
     位置モデルの値は鞍ごとに 0〜1 に引き伸ばしてあるので、前の帯の馬は実際にはもっと後ろ、後ろの帯の馬はもっと前で運ぶ
     (jra_zure.py: 予想の帯(4角)後ろの平均ずれ 11/29 −0.18・12/5 −0.30・12/12 −0.19、前は +0.18・+0.17・+0.13)。
     k=0.2 は 12/12 の平均ずれ(後ろ −0.19・前 +0.13)の半分ほどになる大きさ(1日の数字に合わせ込まない)。
-    pos1・pos のある馬だけ(条件の材料なし・過去走なしは中団に置くので対象外)。pos3 は付け直す。"""
-    k = ZURE_HOSEI_K if k is None else k
+    pos1・pos のある馬だけ(条件の材料なし・過去走なしは中団に置くので対象外)。pos3 は付け直す。
+    4角(pos)は ZURE_HOSEI_K4=0.3(2026-12-14〜): 0.2 で寄せても4角の帯のずれが同じ向きに残った(12/12 後ろ −0.13・前 +0.07、
+    12/13 −0.18・+0.13)。0.3 にすると4角の絶対値平均ずれが 11/29・12/5・12/12・12/13 の4日とも縮んだ(0.001〜0.006)。
+    1角は 0.2 のまま(2日とも 4角の半分ほど)。--zure-hosei-k4-mae で4角も 0.2。k を渡したときは両方その値。"""
+    k1 = ZURE_HOSEI_K if k is None else k
+    k4 = (ZURE_HOSEI_K if ZURE_HOSEI_K4_MAE else ZURE_HOSEI_K4) if k is None else k
     for r in rows:
         r["_zh"] = {key: r.get(key) for key in ("pos1", "pos")}   # 寄せる前の値(荒れ方・前◎差◎の札は寄せる前の値の境で決めてあるので、それに使う)
-        for key in ("pos1", "pos"):
+        for key, kk in (("pos1", k1), ("pos", k4)):
             if r.get(key) is not None:
-                r[key] = 0.5 + (r[key] - 0.5) * (1 - k)
+                r[key] = 0.5 + (r[key] - 0.5) * (1 - kk)
         if r.get("pos1") is not None and r.get("pos") is not None and "pos3" in r:
             r["pos3"] = (r["pos1"] + r["pos"]) / 2
 
@@ -2624,6 +2630,8 @@ def main() -> None:
                     help="材料なしの馬を前のとおり中団(中央値)に置く(騎手のふだんの1角の位置取りで前後に振らない)")
     ap.add_argument("--zure-hosei-nashi", action="store_true",
                     help="予想の前後(1角・4角)の端を真ん中へ寄せない(2026-12-12 より前の形。既定は 0.2 だけ寄せる)")
+    ap.add_argument("--zure-hosei-k4-mae", action="store_true",
+                    help="4角の予想の前後も1角と同じ 0.2 だけ真ん中へ寄せる(2026-12-14 より前の形。既定は4角だけ 0.3)")
     ap.add_argument("--makekata-nashi", action="store_true",
                     help="丸を付けた馬に赤「届かず注意」・白「止まり注意」の札を出さない(2026-12-14 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
@@ -2663,6 +2671,8 @@ def main() -> None:
     global MAKEKATA_NASHI
     MAKEKATA_NASHI = a.makekata_nashi
     ZURE_HOSEI_NASHI = a.zure_hosei_nashi
+    global ZURE_HOSEI_K4_MAE
+    ZURE_HOSEI_K4_MAE = a.zure_hosei_k4_mae
     global SHOW_TREND, KAKO_OLD
     SHOW_TREND = not a.no_trend
     KAKO_OLD = a.kako_old

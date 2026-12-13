@@ -295,12 +295,14 @@ def main() -> None:
     ap.add_argument("--zenso-mae", action="store_true", help="jra_tenkai_zu.py の --zenso-mae と同じ")
     ap.add_argument("--nashi-kishu-nashi", action="store_true", help="jra_tenkai_zu.py の --nashi-kishu-nashi と同じ")
     ap.add_argument("--zure-hosei-nashi", action="store_true", help="jra_tenkai_zu.py の --zure-hosei-nashi と同じ(端を縮めない予想で測る)")
+    ap.add_argument("--zure-hosei-k4-mae", action="store_true", help="jra_tenkai_zu.py の --zure-hosei-k4-mae と同じ(4角も 0.2 で寄せる)")
     ap.add_argument("--nashi-ushiro", action="store_true", help="jra_tenkai_zu.py の --nashi-ushiro と同じ")
     ap.add_argument("--jouken-ushiro", action="store_true", help="jra_tenkai_zu.py の --jouken-ushiro と同じ")
     ap.add_argument("--furui-nashi", action="store_true", help="jra_tenkai_zu.py の --furui-nashi と同じ")
     a = ap.parse_args()
     Z.ZENSO_MAE, Z.NASHI_USHIRO, Z.JOUKEN_USHIRO, Z.FURUI_NASHI = a.zenso_mae, a.nashi_ushiro, a.jouken_ushiro, a.furui_nashi
     Z.ZURE_HOSEI_NASHI = a.zure_hosei_nashi
+    Z.ZURE_HOSEI_K4_MAE = a.zure_hosei_k4_mae
     Z.NASHI_KISHU_NASHI = a.nashi_kishu_nashi
     if a.jockey_stats:
         Z.JOCKEY_STATS, Z._JK = Path(a.jockey_stats), None
