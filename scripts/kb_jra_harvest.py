@@ -571,7 +571,7 @@ def parse_kekka_extra(h: str) -> dict:
 def kekka_main(a, D: str, ymd: str, log, off: bool):
     """--kekka: 当日の終わった鞍の結果(/cyuou/seiseki/<当日の kb_id>)を取り、races.jsonl に足す。
     対象は出馬表(data/jra/shutuba_YYYYMMDD.jsonl。ネットに出ない)の鞍のうち、発走から --kekka-ato 分たった鞍
-    (タグ「中山5」や R「5」を書けばそれだけ)。取り込み済み(source=keibabook seiseki)の鞍は飛ばす。
+    (タグ「中山5」や R「5」を書けばそれだけ。対象の日付が今日より前なら時刻で選ばず全鞍)。取り込み済み(source=keibabook seiseki)の鞍は飛ばす。
     まだ確定していないページ(着順が読めない)はキャッシュを消して飛ばす(次の実行で取り直せる)。"""
     spath = JRA / f"shutuba_{ymd}.jsonl"
     sh = [json.loads(l) for l in spath.open(encoding="utf-8") if l.strip()]
@@ -581,6 +581,7 @@ def kekka_main(a, D: str, ymd: str, log, off: bool):
         morning = json.loads(mp.read_text(encoding="utf-8")).get("places", {})
     now = dt.datetime.now(dt.timezone(dt.timedelta(hours=9)))
     want = set(a.kekka)
+    kako = D < now.strftime("%Y-%m-%d")   # 対象の日付が今日(JST)より前: 確定済みの全鞍を対象にする
     rows = load_races()
     got = []
     for d in sorted(sh, key=lambda d: (d.get("start") or "", d["race_id"])):
@@ -588,7 +589,7 @@ def kekka_main(a, D: str, ymd: str, log, off: bool):
         tag = f"{d['place']}{rno}"
         if want and tag not in want and str(rno) not in want:
             continue
-        if not want:
+        if not want and not kako:   # 日付が過ぎていれば(kako)時刻で選ばず全鞍
             hm = re.match(r"(\d+):(\d+)", d.get("start") or "")
             if not hm or now < now.replace(hour=int(hm.group(1)), minute=int(hm.group(2)), second=0) + dt.timedelta(minutes=a.kekka_ato):
                 continue
