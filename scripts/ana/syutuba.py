@@ -1,6 +1,10 @@
 """楽天の出馬表を、過去5走ぶんそろえて構造化する ── ログイン不要。
 
-  python3 syutuba.py <base16> <出力.json> [--R 1-12]
+  python3 syutuba.py <base16> <出力.json> [--R 1-12] [--past-old | --no-jra]
+
+  --past-old  過去走を2026-12-15 より前の読み方で取る（JRA・映像なし・空白入り騎手の行を落とす）
+  --no-jra    JRA の走（場が「Ｊ京都」の形）だけ捨てる（CLAUDE.md ルール126）
+  環境変数 SYUTUBA_PAST=old / nojra でも同じ（tojitsu.py の中から呼ぶとき用）
 
 base16 は楽天の RACEID の頭16桁。その日の一覧から拾う。
 
@@ -56,7 +60,7 @@ base16 は楽天の RACEID の頭16桁。その日の一覧から拾う。
     隊列図（`tenkai_zu.py`）の pos／gain はこのファイルの c1／c4 から出ているので、
     harvest のずれは図には入らない。
 """
-import re, sys, json, time, subprocess
+import re, os, sys, json, time, subprocess
 
 CARD = "https://keiba.rakuten.co.jp/race_card/list/RACEID/"
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
@@ -69,6 +73,31 @@ PAST = re.compile(
     r"(\d\d\.\d\d\.\d\d)\s+.{0,40}?(\d{3,4})\s*(?:左|右|直)?\s*(ダ|芝)\s+"
     r"(\d{1,2})人\s+\S{1,8}?\s*([\d.]+)\s+([\d:.]+)\s*\(([\d.]+)\)\s+"
     r"([\d.]+)\s+(\d+)k\s+(\d+)番\s+([\d\-]+)")
+
+# ★ 2026-12-15（CLAUDE.md ルール126）。上の PAST は3つの形の行を落としていた。
+#   ① JRA の走 ──「1 良 15頭 Ｊ京都 26.11.08 もちの木賞 1800右ダ 13人 幸英明 56.0 …」。
+#      「過去映像」の字が無く、場は「Ｊ京都」の形（全角のＪ＋場名）。
+#   ② 地方の古い走（おおむね1年以上前）── 映像が無いので「過去映像」の字が無い。
+#   ③ 騎手名に空白が入る走 ──「☆所 蛍 55.0」。`\S{1,8}?\s*` のあとに数字が来ない。
+#   ④ 通過順の無い走（JRA 新潟の直線1000m 芝など）。PAST2 は通過順を省ける（tsuka=[]・c1/c4=None）。
+#   PAST2 は「過去映像」を省けるようにし、騎手名に「空白＋数字でない1〜4字」を1つ許す
+#   （数字を許すと「幸英明 56.0」の 56. を名前に食って斤量がずれる）。
+#   取消・除外・中止の行（着順が数字でない・タイムが無い）は今までどおり拾わない。
+#   場名は頁のまま（「Ｊ京都」）。`tenkai_zu.ncor()` は Ｊ で始まる場を None にする
+#   （＝南関のどの地点とも「同じ地点」にならない）。
+#   戻す口 ── `--past-old`（PAST のまま。直す前とバイト単位で同じ）、
+#             `--no-jra`（PAST2 で読むが、場が Ｊ で始まる走だけ捨てる）。
+#   環境変数 SYUTUBA_PAST=old / nojra でも同じ（tojitsu.py から渡すとき用）。
+PAST2 = re.compile(
+    r"(\d{1,2})\s+(良|稍|重|不)\s+(\d{1,2})頭\s+(?:過去映像\s+)?(\S+?)\s+"
+    r"(\d\d\.\d\d\.\d\d)\s+.{0,40}?(\d{3,4})\s*(?:左|右|直)?\s*(ダ|芝)\s+"
+    r"(\d{1,2})人\s+\S{1,8}?(?:\s[^\s\d]{1,4})?\s*([\d.]+)\s+([\d:.]+)\s*\(([\d.]+)\)\s+"
+    r"([\d.]+)\s+(\d+)k\s+(\d+)番(?:\s+(\d[\d\-]*))?")
+PAST_MODE = os.environ.get("SYUTUBA_PAST", "")      # "" ＝新 / "old" / "nojra"
+
+
+def is_jra(ven):
+    return (ven or "").startswith(("Ｊ", "J"))
 
 
 #  ── 当日のオッズと人気（2026-11-16 に取りこぼしを直した）
@@ -226,9 +255,11 @@ def one(base, R):
             continue
         fb = flat(blk)
         runs = []
-        for m in PAST.finditer(fb):
+        for m in (PAST if PAST_MODE == "old" else PAST2).finditer(fb):
             (ch, baba, n, ven, dt, dist, sur, nk, kin, tm, sa, ag, w, wk, ts) = m.groups()
-            q = [int(y) for y in ts.split("-") if y.isdigit()]
+            if PAST_MODE == "nojra" and is_jra(ven):
+                continue
+            q = [int(y) for y in (ts or "").split("-") if y.isdigit()]
             sec, agf = secs(tm), float(ag)
             runs.append({"chaku": int(ch), "baba": baba, "n": int(n), "venue": ven,
                          "date": dt, "dist": int(dist), "sur": sur, "nk": int(nk),
@@ -259,6 +290,12 @@ def main():
     a = sys.argv[1:]
     if len(a) < 2:
         print(__doc__); return
+    global PAST_MODE
+    if "--past-old" in a:
+        PAST_MODE = "old"
+    elif "--no-jra" in a:
+        PAST_MODE = "nojra"
+    a = [x for x in a if x not in ("--past-old", "--no-jra")]
     base, out = a[0], a[1]
     rr = range(1, 13)
     if "--R" in a:

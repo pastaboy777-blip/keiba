@@ -690,6 +690,8 @@ def ncor(ven, dist, tsuka=None):
     n = NCOR.get((ven, dist))
     if n:
         return n
+    if (ven or '').startswith(('Ｊ', 'J')):
+        return None      # ★ JRA の走（ルール126）。南関のどの地点とも「同じ地点」にしない
     if tsuka:
         return len(tsuka)
     return None
