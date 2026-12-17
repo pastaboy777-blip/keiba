@@ -669,7 +669,10 @@ def main():
     ap.add_argument("--chihou-nashi", action="store_true",
                     help="地方・海外の走を races.jsonl に入れない(2026-12-12 朝までの形。既に入っている地方・海外の行も外す)")
     ap.add_argument("--kura", nargs="*", default=None,
-                    help="例: 阪神11 中山11。その鞍の出走馬だけ過去走(馬ページ)を取る(出馬表は全鞍)。付けなければ前のとおり全頭")
+                    help="例: 阪神11 中山11。その鞍の出走馬だけ過去走(馬ページ)を取る。出馬表も指定の鞍だけネットに取りに行き、"
+                         "ほかの鞍は手元に取ってある出馬表で済ませる。付けなければ前のとおり全頭")
+    ap.add_argument("--kura-shutuba-zen", action="store_true",
+                    help="--kura でも出馬表は全鞍をネットに取りに行く(2026-12-18 より前の形)")
     ap.add_argument("--seiseki", nargs="*", default=None, help="例: 中京11 阪神11。その鞍の出走馬の過去走のレース成績を全頭で補う")
     ap.add_argument("--seiseki-recent", type=int, default=5, help="--seiseki で補う走(各馬の近N走)")
     ap.add_argument("--kekka", nargs="*", default=None,
@@ -708,7 +711,11 @@ def main():
         races, c2p = nittei(ymd, offline=off)
         log(f"{D}: 場コード " + " ".join(f"{k}={v}" for k, v in sorted(c2p.items())) + f" / {len(races)}鞍")
         sh = []
+        kura0 = set(a.kura or [])
         for kb_id, place in races:
+            off = a.build_only   # --kura: 指定の外の鞍は手元の出馬表だけ(確定前出馬はいちばん新しいもの)
+            if kura0 and not a.kura_shutuba_zen and f"{place}{int(kb_id[-2:])}" not in kura0:
+                off = True
             h = fetch(f"/cyuou/syutuba/{kb_id}", RAW / f"syutuba_{kb_id}.html", offline=off, redirect_ok=True)
             mae = False
             if not h:   # 確定出馬がまだ → 枠順確定前出馬(馬番なし)で出走馬だけ拾う。キャッシュは取得日つき
@@ -723,6 +730,7 @@ def main():
                 continue
             row = parse_syutuba(h, kb_id, place, D, maeday=mae)
             sh.append(row)
+        off = a.build_only
         sh.sort(key=lambda d: (d["place"], d["race_id"]))
         bad = [f"{d['place']}{int(d['race_id'][-2:])}R" for d in sh if not d["result"] or any(x["umaban"] is None for x in d["result"])]
         spath = JRA / f"shutuba_{ymd}.jsonl"
