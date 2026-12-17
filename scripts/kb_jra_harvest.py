@@ -2,6 +2,7 @@
 
     python3 scripts/kb_jra_harvest.py --date 2026-12-12                 # 出馬表 → 出走馬の過去走
     python3 scripts/kb_jra_harvest.py --date 2026-12-12 --shutuba-only  # 出馬表だけ
+    python3 scripts/kb_jra_harvest.py --date 2026-12-19 --kura 阪神11 中山11  # 出馬表は全鞍、過去走はその鞍の出走馬だけ
     python3 scripts/kb_jra_harvest.py --date 2026-12-12 --seiseki 中京11  # その鞍の出走馬の過去走のレース成績(全頭)を補う
     python3 scripts/kb_jra_harvest.py --date 2026-12-12 --build-only    # ネットに出ず、raw の HTML だけで作り直す
     python3 scripts/kb_jra_harvest.py --date 2026-12-12 --kekka         # 当日: 発走から15分たった鞍の結果(成績ページ)を races.jsonl に足す(出馬表・馬ページは取らない)
@@ -665,6 +666,8 @@ def main():
     ap.add_argument("--days", type=int, default=730)
     ap.add_argument("--chihou-nashi", action="store_true",
                     help="地方・海外の走を races.jsonl に入れない(2026-12-12 朝までの形。既に入っている地方・海外の行も外す)")
+    ap.add_argument("--kura", nargs="*", default=None,
+                    help="例: 阪神11 中山11。その鞍の出走馬だけ過去走(馬ページ)を取る(出馬表は全鞍)。付けなければ前のとおり全頭")
     ap.add_argument("--seiseki", nargs="*", default=None, help="例: 中京11 阪神11。その鞍の出走馬の過去走のレース成績を全頭で補う")
     ap.add_argument("--seiseki-recent", type=int, default=5, help="--seiseki で補う走(各馬の近N走)")
     ap.add_argument("--kekka", nargs="*", default=None,
@@ -742,9 +745,14 @@ def main():
             log("出馬表だけ(--shutuba-only)")
             return
         horses = {}
+        kura = set(a.kura or [])
         for d in sh:
+            if kura and f"{d['place']}{int(d['race_id'][-2:])}" not in kura:   # --kura: 指定の鞍の出走馬だけ馬ページを取る
+                continue
             for x in d["result"]:
                 horses.setdefault(x["horse_id"], x["horse_name"])
+        if kura:
+            log(f"--kura {' '.join(sorted(kura))}: 馬ページを取るのは {len(horses)}頭")
         rows = load_races()
         got, miss, nruns = 0, [], 0
         picked = {}
