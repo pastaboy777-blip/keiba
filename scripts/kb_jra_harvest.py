@@ -113,7 +113,7 @@ def fetch(path: str, cache: Path, force: bool = False, offline: bool = False, lo
         raise Stop(f"HTTP {code} {path}")
     if login_mark and login_mark not in body:
         raise Stop(f"ログアウト状態のページが返った({login_mark} が無い) {path}")
-    if "/kanzen" in path and "会員のみのサービス" in body:   # ログインはしているが会員の権限がない(完全データが出ない)。キャッシュに残さず止める
+    if "/kanzen" in path and "完全データは競馬ブックweb" in body:   # ログインはしているが会員の権限がない(完全データが出ない)。正常なページにも「ﾚｰｽMyﾒﾓは…会員のみのサービス」が各行にあるので、この文で判定する。キャッシュに残さず止める
         raise Stop(f"完全データが会員向けの案内に置き換わった(会員の権限が切れている) {path}")
     if "指定されたページは存在しません" in body:
         return body
