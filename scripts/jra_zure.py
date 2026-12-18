@@ -52,6 +52,9 @@ BAND = {0: "前", 1: "中", 2: "後ろ"}
 # 当日の鞍から予想側に残す鍵(出馬表で発走前に分かるものだけ)
 MEIBO_KEYS = ("umaban", "waku", "horse_id", "horse_name", "jockey", "kinryo")
 KUBUN_ORDER = ["通常", "古い材料", "条件の材料なし", "材料なし"]
+# 馬ごとの表に「予想の上がり順位・前走の1角(相対)・近5走の1角の最前」の列を足す(2026-12-18 案2)。
+# --kamoku-nashi で前の表(列なし)。
+KAMOKU_NASHI = False
 
 
 def maru(u) -> str:
@@ -65,6 +68,22 @@ def corner_list(c) -> list[int]:
     if isinstance(c, str):
         return [int(x) for x in re.findall(r"\d+", c)]
     return [int(x) for x in c if str(x).isdigit() or isinstance(x, int)]
+
+
+def rel1(run: dict):
+    """過去走1つの1角の相対位置(0=先頭〜1=最後方)。通過順か頭数が無ければ None。"""
+    c = corner_list(run.get("corner"))
+    n = run.get("n") or 0
+    return (c[0] - 1) / (n - 1) if c and n > 1 else None
+
+
+def zenso_kamoku(past: dict, u: int, dist: int) -> dict:
+    """前走の1角(相対)・近5走の1角の最前(相対の最小)・前走からの距離の増減(m)。発走前に分かるものだけ。"""
+    runs = (past.get(u) or {}).get("runs") or []
+    v = [rel1(r) for r in runs]
+    w = [x for x in v if x is not None]
+    return {"zen1": v[0] if v else None, "sai1": min(w) if w else None,
+            "dd": (dist - int(runs[0]["dist"])) if runs and runs[0].get("dist") else None}
 
 
 def mae_no_data(rows: list[dict], date: str) -> list[dict]:
@@ -147,7 +166,9 @@ def measure(data_path: str, date: str, places: list[str] | None) -> list[dict]:
             a1 = (c[0] - 1) / (n - 1) if c and n > 1 else None
             a4 = (c[-1] - 1) / (n - 1) if c and n > 1 else None
             y = yo[u]
-            horses.append({"ub": u, "name": y["name"], "kubun": y["kubun"], "obi1": y["obi1"], "obi4": y["obi4"],
+            km = zenso_kamoku(past, u, dist)
+            horses.append({"ag": rk.get(u), "zen1": km["zen1"], "sai1": km["sai1"], "dd": km["dd"], "waku": waku.get(u),
+                           "ub": u, "name": y["name"], "kubun": y["kubun"], "obi1": y["obi1"], "obi4": y["obi4"],
                            "y1": y["1"], "y4": y["4"], "a1": a1, "a4": a4,
                            "z1": None if a1 is None else a1 - y["1"], "z4": None if a4 is None else a4 - y["4"],
                            "fin": x.get("finish_pos")})
@@ -272,12 +293,14 @@ def render(races: list[dict], date: str, places: list[str] | None, data_path: st
     L += [f"{h3} 鞍ごと・馬ごと", ""]
     for r in races:
         L += [f"{h4} {r['place']}{r['R']}R {'芝' if r['surface'] == '芝' else 'ダ'}{r['dist']}m {r['n']}頭", "",
-              "| 馬 | 区分 | 帯(1角/4角) | 予1角 | 実1角 | ずれ1角 | 予4角 | 実4角 | ずれ4角 | 着 |",
-              "|---|---|---|---|---|---|---|---|---|---|"]
+              "| 馬 | 区分 | 帯(1角/4角) | 予1角 | 実1角 | ずれ1角 | 予4角 | 実4角 | ずれ4角 | 着 |"
+              + ("" if KAMOKU_NASHI else " 予上がり | 前走1角 | 近5走1角最前 |"),
+              "|---|---|---|---|---|---|---|---|---|---|" + ("" if KAMOKU_NASHI else "---|---|---|")]
         for h in r["horses"]:
             fin = h["fin"] if isinstance(h["fin"], int) else "—"
             L.append(f"| {maru(h['ub'])}{h['name']} | {h['kubun']} | {h['obi1']}/{h['obi4']} | {f2(h['y1'])} | {f2(h['a1'])} | "
-                     f"{s2(h['z1'])} | {f2(h['y4'])} | {f2(h['a4'])} | {s2(h['z4'])} | {fin} |")
+                     f"{s2(h['z1'])} | {f2(h['y4'])} | {f2(h['a4'])} | {s2(h['z4'])} | {fin} |"
+                     + ("" if KAMOKU_NASHI else f" {h['ag'] if h.get('ag') is not None else '—'} | {f2(h.get('zen1'))} | {f2(h.get('sai1'))} |"))
         L.append("")
     return L
 
@@ -299,7 +322,11 @@ def main() -> None:
     ap.add_argument("--nashi-ushiro", action="store_true", help="jra_tenkai_zu.py の --nashi-ushiro と同じ")
     ap.add_argument("--jouken-ushiro", action="store_true", help="jra_tenkai_zu.py の --jouken-ushiro と同じ")
     ap.add_argument("--furui-nashi", action="store_true", help="jra_tenkai_zu.py の --furui-nashi と同じ")
+    ap.add_argument("--kamoku-nashi", action="store_true",
+                    help="馬ごとの表に予想の上がり順位・前走の1角・近5走の1角の最前の列を足さない(2026-12-18 より前の表)")
     a = ap.parse_args()
+    global KAMOKU_NASHI
+    KAMOKU_NASHI = a.kamoku_nashi
     Z.ZENSO_MAE, Z.NASHI_USHIRO, Z.JOUKEN_USHIRO, Z.FURUI_NASHI = a.zenso_mae, a.nashi_ushiro, a.jouken_ushiro, a.furui_nashi
     Z.ZURE_HOSEI_NASHI = a.zure_hosei_nashi
     Z.ZURE_HOSEI_K4_MAE = a.zure_hosei_k4_mae

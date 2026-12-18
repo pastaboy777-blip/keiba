@@ -264,7 +264,36 @@ def build(past: dict, waku: dict, *, place: str, dist: int, surface: str, baba: 
     if ZENSO_MAE:
         mark_zenso_mae(rows, past)
     mark_kouho(rows, place=place, dist=dist, surface=surface)
+    if not MAE_ME_NASHI:
+        mark_mae_me(rows)
     return fc, rows, rk
+
+
+# ---- 前へ行く目あり(2026-12-18。notes/live/20261218_jra_kaizen.md) ----
+# 前走の1角(相対。0=先頭)が、今日の予想1角より 0.2 以上前だった馬に、1角の盤面で「前へ行く目あり」の札を付ける(表示だけ)。
+# jra_zure.py で、実際の1角が予想より 0.2 以上前だった馬にこの材料の馬が多かった(12/6・12/12・12/13 の3日。12/5 は同じくらい)。
+# ただ、この材料の馬で実際に前へ行ったのは3〜4割ほどなので、赤白の選び方・位置の予想は変えない。--mae-me-nashi で札を出さない。
+MAE_ME_NASHI = False
+MAE_ME_SA = 0.2
+
+
+def mark_mae_me(rows):
+    """r["maeme"]=True を付ける。予想1角は盤面(kawa_board の1角)と同じ置き方(材料なし・条件の材料なしは中団、古い材料はその走)。"""
+    k = "pos1" if any(r.get("pos1") is not None for r in rows) else "pos"
+    known = [r[k] for r in rows if r.get(k) is not None]
+    fv = st.median(known) if known else None
+    for r in rows:
+        f = r[k] if r.get(k) is not None else (nashi_mid(r, fv, k) if (r.get("jnashi") or not NASHI_USHIRO) else None)
+        last = r.get("last")
+        if f is None or not last or not last.get("corner") or (last.get("n") or 0) < 2:
+            continue
+        c = last["corner"]
+        c0 = int(c[0]) if not isinstance(c, str) else int(re.findall(r"\d+", c)[0]) if re.findall(r"\d+", c) else None
+        if c0 is None:
+            continue
+        zen1 = (c0 - 1) / (last["n"] - 1)
+        if zen1 <= (1 - f) - MAE_ME_SA:
+            r["maeme"] = True
 
 
 ZURE_HOSEI_NASHI = False   # --zure-hosei-nashi: 予想の前後の端を縮めない(2026-12-12 より前の形)
@@ -1697,7 +1726,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         if yon:   # 2枚目は札を付けない(番号と馬名だけ。過去走なしの札だけ残す)
             return G + CW * max(0, len(r.get("name") or "") - 7) + ((80 if r.get("jnashi") else 58) * TS if r.get(k) is None else 0)
         nt = (1 if kikou_tag(r["ub"]) else 0) + (1 if r.get(k) is None else 0) + (1 if lb0 else 0) + (0.4 if r.get("jnashi") else 0) \
-            + (0.7 if r.get("zmae") else 0)
+            + (0.7 if r.get("zmae") else 0) + (1.3 if r.get("maeme") else 0)
         nk = len(kb_list(r["ub"], r.get("name")))   # 厩舎の話の札(短いので 1つ +40px)
         nkh = 0 if KOUHO_OFF else len(r.get("kouho") or [])   # 候補の札(1つ +50px)
         return G + CW * max(0, len(r.get("name") or "") - 7) + (58 * nt + 40 * nk + 50 * nkh + (66 if r["ub"] in ANA else 0)) * TS
@@ -1785,6 +1814,8 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
             tag += '<span class="knd" style="background:#5d6270;font-size:7.5px">前走前</span>'
         if not KOUHO_OFF:
             tag += "".join('<span class="kko">%s</span>' % t for t in r.get("kouho") or [])
+        if r.get("maeme"):   # 前走の1角が予想1角より 0.2 以上前(表示だけ。--mae-me-nashi で付かない)
+            tag += '<span class="knd" style="background:#2f6f4f;color:#fff">前へ行く目あり</span>'
         if r["ub"] in ANA:
             tag += '<span class="kana">穴 下げない</span>'
         if yon:
@@ -2649,6 +2680,8 @@ def main() -> None:
                     help="予想の前後(1角・4角)の端を真ん中へ寄せない(2026-12-12 より前の形。既定は 0.2 だけ寄せる)")
     ap.add_argument("--zure-hosei-k4-mae", action="store_true",
                     help="4角の予想の前後も1角と同じ 0.2 だけ真ん中へ寄せる(2026-12-14 より前の形。既定は4角だけ 0.3)")
+    ap.add_argument("--mae-me-nashi", action="store_true",
+                    help="1角の盤面に「前へ行く目あり」(前走の1角が予想1角より0.2以上前)の札を出さない(2026-12-18 より前の形)")
     ap.add_argument("--makekata-nashi", action="store_true",
                     help="丸を付けた馬に赤「届かず注意」・白「止まり注意」の札を出さない(2026-12-14 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
@@ -2685,8 +2718,9 @@ def main() -> None:
     global KANKAKU_NASHI, ZURE_HOSEI_NASHI, NASHI_KISHU_NASHI
     NASHI_KISHU_NASHI = a.nashi_kishu_nashi
     KANKAKU_NASHI = a.kankaku_nashi
-    global MAKEKATA_NASHI
+    global MAKEKATA_NASHI, MAE_ME_NASHI
     MAKEKATA_NASHI = a.makekata_nashi
+    MAE_ME_NASHI = a.mae_me_nashi
     ZURE_HOSEI_NASHI = a.zure_hosei_nashi
     global ZURE_HOSEI_K4_MAE
     ZURE_HOSEI_K4_MAE = a.zure_hosei_k4_mae
