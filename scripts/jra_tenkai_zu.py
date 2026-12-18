@@ -1687,6 +1687,8 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     CW, TS = 8, 1             # 馬名1字ぶんの幅・札の幅の倍率(--namae-dai で大きくする)
     if DAI:
         G, CW, TS = DAI_G, DAI_CW, DAI_TS
+    if NAMAE_NOMI:   # --namae-nomi: 馬の絵なし。馬番の丸＋馬名(14px)だけの幅
+        G, CW = NOMI_G, NOMI_CW
     lb0 = (getattr(fc, "lane", None) or (None,))[0]
     ANA = set(nk_ana(rows)) if NANKAN else set()   # --nankan: 穴 道中で下げない の札
     pad = NK_PAD if (NANKAN and OBI) else 0   # 帯ラベルの余白は --obi のときだけ
@@ -1757,7 +1759,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         inv = True
     else:
         inv = False
-    LN = DAI_LN if DAI else 76
+    LN = DAI_LN if DAI else NOMI_LN if NAMAE_NOMI else 76
     hh = []
     for r, x, lane in cells:
         up = r.get("gain") is not None and r["gain"] >= 0.20
@@ -1812,6 +1814,12 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         # 盤面の右端に近くて札が長い馬だけ、幅の上限を付けて札を折り返す(右端からはみ出さない)。
         # 目安で外れていない馬は今までと同じ HTML(上限が効かない幅なら見た目も同じ)
         mw = (';max-width:%.2f%%' % (100 - x / W * 100 - 0.5)) if x + wid(r) - (20 if DAI else 90) > W else ""
+        if NAMAE_NOMI:   # --namae-nomi: 馬の絵と矢印を描かない(馬番の札と馬名だけ)
+            hh.append('<div class="kh" style="left:%.2f%%;top:%dpx%s">'
+                      '<div class="kl"%s><span class="kn" style="background:%s;color:%s">%d</span>%s%s</div></div>'
+                      % (x / W * 100, 10 + pad + lane * LN, mw, ' style="flex-wrap:wrap;row-gap:1px"' if mw else "",
+                         wc[0], wc[1], r["ub"], H.escape(r["name"]), tag))
+            continue
         hh.append('<div class="kh" style="left:%.2f%%;top:%dpx%s"><div class="kf">%s</div>'
                   '<div class="kl"%s><span class="kn" style="background:%s;color:%s">%d</span>%s%s</div></div>'
                   % (x / W * 100, 10 + pad + lane * LN, mw, (chev + fig) if flip else (fig + chev), ' style="flex-wrap:wrap;row-gap:1px"' if mw else "",
@@ -2495,6 +2503,13 @@ DAI = False
 TATE = False
 DAI_G, DAI_CW, DAI_TS = 214, 21, 1.8   # 馬名の幅の目安(7字まで)・1字ぶん・札の倍率(既定 138・8・1)
 DAI_LN, DAI_PX, DAI_KN = 100, 86, 30   # 段の高さ・馬の絵の解像度・馬番の丸の径(既定 76・64・16)
+# --namae-nomi(2026-12-19 ユーザー「馬名だけで4コーナー」): 盤面に馬の絵(騎手と馬)と矢印を描かず、馬番の丸と馬名だけを置く。
+# 段を詰め(76→34px)、馬名を 10.5→14px にする。付けなければ HTML は前と1バイトも変わらない。
+NAMAE_NOMI = False
+NOMI_G, NOMI_CW, NOMI_LN = 130, 14, 34   # 馬名の幅の目安(7字まで)・1字ぶん・段の高さ
+CSS_NOMI = """.kl{font-size:14px;gap:4px}
+.kn{width:20px;height:20px;font-size:12px}
+"""
 CSS_DAI = """.kf{height:58px}.kf img.uk{height:56px}
 .kc{font-size:28px}
 .kl{font-size:21px;gap:5px}
@@ -2521,7 +2536,7 @@ CSS_KINV = ".ktrack.kinv{border-top:none;border-bottom:3px solid #ddd}.ktrack.ki
 
 def _css_extra() -> str:
     nk = CSS_NANKAN if NANKAN else ""   # --nankan のときだけ末尾に足す
-    nk += (CSS_DAI if DAI else "") + (CSS_TATE if TATE else "")   # --namae-dai / --tate のときだけ、さらに末尾に足す
+    nk += (CSS_DAI if DAI else "") + (CSS_TATE if TATE else "") + (CSS_NOMI if NAMAE_NOMI else "")   # --namae-dai / --tate のときだけ、さらに末尾に足す
     if UCHI_UE:
         return CSS_EXTRA + nk
     i = CSS_EXTRA.index(".race.yon2{")   # 507db35 で入れた位置(.kin,.kout の次の行)に差し込む
@@ -2619,6 +2634,8 @@ def main() -> None:
                          "(「前走前」の札。見出し・荒れ方・候補の判定にも寄せた値を使う。notes/live/jra_maede_kenkyu.md。既定はオフ)")
     ap.add_argument("--namae-dai", action="store_true",
                     help="盤面の馬名・馬番・札と見出しを約2倍にする(note で幅800px に縮めても読めるように。既定は今の大きさ)")
+    ap.add_argument("--namae-nomi", action="store_true",
+                    help="盤面に馬の絵(騎手と馬)と矢印を描かず、馬番の丸と馬名だけを置く(段を詰め、馬名を少し大きく。既定は今の絵入り)")
     ap.add_argument("--tate", action="store_true",
                     help="--yon の1角と4角の盤面を左右でなく上下に積み、鞍の幅を1000px にする(既定は左右)")
     ap.add_argument("--yon-note", action="store_true",
@@ -2701,8 +2718,8 @@ def main() -> None:
     HOME_OLD = a.home_old
     NANKAN = a.nankan
     OBI = a.obi
-    global DAI, TATE
-    DAI, TATE = a.namae_dai, a.tate
+    global DAI, TATE, NAMAE_NOMI
+    DAI, TATE, NAMAE_NOMI = a.namae_dai, a.tate, a.namae_nomi
     JITEN_OFF = a.no_jiten
     YON_ALL = a.yon.strip() == "all"
     YON.update(int(x) for x in a.yon.split(",") if x.strip().isdigit())
