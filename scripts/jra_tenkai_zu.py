@@ -275,6 +275,9 @@ def build(past: dict, waku: dict, *, place: str, dist: int, surface: str, baba: 
 # ただ、この材料の馬で実際に前へ行ったのは3〜4割ほどなので、赤白の選び方・位置の予想は変えない。--mae-me-nashi で札を出さない。
 MAE_ME_NASHI = False
 MAE_ME_SA = 0.2
+# 札は予想1角が前半(相対0.5未満)の馬だけ(2026-12-18。後ろ半分では材料の有無で前へ行く割合に差がなく、1鞍5〜7頭は多すぎた)。
+# --mae-me-zen で前の形(全馬)。
+MAE_ME_ZEN = False
 
 
 def mark_mae_me(rows):
@@ -292,7 +295,7 @@ def mark_mae_me(rows):
         if c0 is None:
             continue
         zen1 = (c0 - 1) / (last["n"] - 1)
-        if zen1 <= (1 - f) - MAE_ME_SA:
+        if zen1 <= (1 - f) - MAE_ME_SA and (MAE_ME_ZEN or (1 - f) < 0.5):
             r["maeme"] = True
 
 
@@ -2682,6 +2685,8 @@ def main() -> None:
                     help="4角の予想の前後も1角と同じ 0.2 だけ真ん中へ寄せる(2026-12-14 より前の形。既定は4角だけ 0.3)")
     ap.add_argument("--mae-me-nashi", action="store_true",
                     help="1角の盤面に「前へ行く目あり」(前走の1角が予想1角より0.2以上前)の札を出さない(2026-12-18 より前の形)")
+    ap.add_argument("--mae-me-zen", action="store_true",
+                    help="「前へ行く目あり」を予想1角の後ろ半分の馬にも付ける(2026-12-18 の最初の形)")
     ap.add_argument("--makekata-nashi", action="store_true",
                     help="丸を付けた馬に赤「届かず注意」・白「止まり注意」の札を出さない(2026-12-14 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
@@ -2721,6 +2726,8 @@ def main() -> None:
     global MAKEKATA_NASHI, MAE_ME_NASHI
     MAKEKATA_NASHI = a.makekata_nashi
     MAE_ME_NASHI = a.mae_me_nashi
+    global MAE_ME_ZEN
+    MAE_ME_ZEN = a.mae_me_zen
     ZURE_HOSEI_NASHI = a.zure_hosei_nashi
     global ZURE_HOSEI_K4_MAE
     ZURE_HOSEI_K4_MAE = a.zure_hosei_k4_mae

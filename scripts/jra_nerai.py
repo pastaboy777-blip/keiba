@@ -60,7 +60,8 @@
                       外枠(馬番が頭数の2/3より外)なら「届かず注意」、白で予想4角が前1/3かつ予想上がり順位が下半分なら「止まり注意」。
                       表示だけで、赤白の選び方は1頭も変えない(12/12・12/13: 赤の負けは間に合わず・外回し、白の負けは止まった)
   --mae-me-nashi      理由の欄に「／前へ行く目 …」を書かず、図の1角の「前へ行く目あり」の札も出さない(前のとおり)。既定(2026-12-18〜)は、
-                      前走の1角が予想1角より0.2以上前の馬(印に関係なく、その鞍の全馬)を並べる。表示だけで、赤白の選び方は1頭も変えない
+                      前走の1角が予想1角より0.2以上前で、予想1角が前半(相対0.5未満)の馬(印に関係なく)を並べる。
+                      --mae-me-zen で後ろ半分の馬も並べる(2026-12-18 の最初の形)。表示だけで、赤白の選び方は1頭も変えない
                       (notes/live/20261218_jra_kaizen.md: 予想より前で運んだ馬にこの材料が多かった日が4日中3日)
 
 marks に書く形(場ごと): {"circle": "R:赤;…", "circle2": "R:白;…", "circle_each": true,
@@ -513,6 +514,8 @@ def main() -> None:
                     help="展開図の予想の前後の端を縮めない(jra_tenkai_zu.py --zure-hosei-nashi。2026-12-12 より前の形)")
     ap.add_argument("--mae-me-nashi", action="store_true",
                     help="理由の欄に「／前へ行く目 …」を書かず、図の「前へ行く目あり」の札も出さない(2026-12-18 より前の形)")
+    ap.add_argument("--mae-me-zen", action="store_true",
+                    help="「前へ行く目」を予想1角の後ろ半分の馬にも付ける(2026-12-18 の最初の形。jra_tenkai_zu.py に渡す)")
     ap.add_argument("--makekata-nashi", action="store_true",
                     help="理由の欄に赤「届かず注意」・白「止まり注意」を書かず、図の札も出さない(2026-12-14 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
@@ -537,7 +540,8 @@ def main() -> None:
     try:
         for p in places:
             zu_args = (a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"]) \
-                + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--zure-hosei-k4-mae"] if a.zure_hosei_k4_mae else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else [])
+                + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--zure-hosei-k4-mae"] if a.zure_hosei_k4_mae else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else []) \
+                + (["--mae-me-zen"] if a.mae_me_zen else [])
             if a.png_only:
                 make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []) + (["--mae-me-nashi"] if a.mae_me_nashi else []))
                 continue
@@ -594,7 +598,7 @@ def main() -> None:
         if a.png and not a.png_only:
             for p in places:
                 make_png(a.date, p, marks["nerai"][p], data, (a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"])
-                         + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--zure-hosei-k4-mae"] if a.zure_hosei_k4_mae else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else []),
+                         + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--zure-hosei-k4-mae"] if a.zure_hosei_k4_mae else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else []) + (["--mae-me-zen"] if a.mae_me_zen else []),
                          a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []) + (["--mae-me-nashi"] if a.mae_me_nashi else []))
     finally:
         if data != str(a.pace_data or JRA / f"all_{ymd}.jsonl"):
