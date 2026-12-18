@@ -7,6 +7,9 @@
   python3 harvest.py deep  <ラベル> [--gen 10]   # 10代まで展開
   python3 harvest.py stat  <ラベル>              # どこまで進んだか
 
+  --kado-kyu   コーナーの札「向正面」を捨てる**旧の形**に戻す（2026-12-18 より前）。
+               環境変数 `KADO_KYU=1` でも同じ。くわしくは corners() の説明。
+
 base16 は楽天の RACEID の頭16桁。その日の一覧から拾う。
 
   https://keiba.rakuten.co.jp/race_card/list/RACEID/<日付8桁>0000000000
@@ -168,6 +171,9 @@ def secs(s):
 
 ROW = re.compile(r"(?=(?<!\d)\d{1,2}\s+\d\s+\d{1,2}\s+[ァ-ヶー]{2,}\s+[牡牝セ騸扇]\d)")
 ZEN = str.maketrans("１２３４", "1234")          # 角の札「１周３角」の数字
+MUKOU = "向正面"                                 # 角の付かない札（川崎900m）
+# ★ --kado-kyu / KADO_KYU=1 で「向正面」を捨てる旧の形に戻す（2026-12-18 より前）
+KADO_KYU = os.environ.get("KADO_KYU") == "1"
 
 
 def corners(t):
@@ -208,6 +214,34 @@ def corners(t):
       するので、6段の鞍でも `out[4]` は最終4角になる
       （soto.py / jk_soto.py が見ているのはここ）。
       4段以下の鞍は札が1回ずつしか出ないので、out / raw は**前とまったく同じ**。
+
+    ★★ 札には「角」が付かないものがある ──「向正面」（2026-12-18 に直した。ルール169）。
+
+      川崎900mは**2角から発走する**ので、頁には角が**3段**並ぶ。
+
+        向正面 (3,8),7,(9,10),6-(2,5),1
+        ３角   (3,8),(9,10)-7,(6,5)-2-1
+        ４角   3,8,10,7,9-6,5-2-1
+
+      札に「角」を要求する正規表現だったので、**「向正面」の段を丸ごと捨てていた**。
+      出馬表側（`syutuba.py` の `tsuka`）は川崎900mで**3点**持っているので、
+      図の `c1` は向正面・結果側の `c1` は3角 ── **別の地点どうしを突き合わせていた**。
+
+      実データで数えた（2026-12-18・116鞍を取り直して札を調べた）──
+      **「向正面」が出るのは川崎900mだけ**（7/7鞍。今日の1Rを入れて8/8）。
+      他の向正面スタート（大井1000/1200/1400m・浦和800m・船橋1000/1200m・
+      川崎2000/2100m・船橋2200/2400m）は**1鞍も出さない**。
+
+      向正面は3角の**前**に来るので `out` / `raw` のキーは **0**。
+      数字の札のキー（1〜4）は**1つも動かない**ので、`out[4]` を見ている
+      soto.py / jk_soto.py には影響しない。
+
+      ★ `c1` / `c4` の選び方（下の `do_res`）は**触っていない**。川崎900mの
+        `rows[*].c1` は、1角の札が無い鞍として**前と同じく None のまま**。
+        向正面を c1 に採るかどうかは既存データを書き換える話なので
+        ユーザーが決める（CLAUDE.md ルール31★）。
+
+      旧（向正面を捨てる）に戻す口 … `--kado-kyu` または環境変数 `KADO_KYU=1`。
     """
     out, raw, order = {}, {}, []
     i = t.find("コーナー通過順位")
@@ -217,14 +251,17 @@ def corners(t):
     j = seg.find("■")
     if j >= 0:
         seg = seg[:j]
-    for lab, s in re.findall(r"(\S*?[１２３４1234])角\s+([0-9(),=\-]+)", seg):
+    pat = (r"(\S*?[１２３４1234]角)\s+([0-9(),=\-]+)" if KADO_KYU else
+           r"(\S*?[１２３４1234]角|向正面)\s+([0-9(),=\-]+)")
+    for lab, s in re.findall(pat, seg):
         seq = []
         for g in re.findall(r"\(([\d,]+)\)|(\d+)", s):
             seq.append([int(x) for x in g[0].split(",")] if g[0] else [int(g[1])])
         if not seq:
             continue
-        k = int(lab[-1].translate(ZEN))          # 「１周３角」→ 3
-        order.append({"kaku": lab + "角", "raw": s, "seq": seq})
+        # 「１周３角」→ 3 ／「向正面」→ 0（3角の前）
+        k = 0 if lab == MUKOU else int(lab[-2].translate(ZEN))
+        order.append({"kaku": lab, "raw": s, "seq": seq})
         out[k] = seq
         raw[k] = s
     return out, raw, order
@@ -388,7 +425,11 @@ def do_deep(label, maxgen=10):
 
 
 def main():
+    global KADO_KYU
     a = sys.argv[1:]
+    if "--kado-kyu" in a:
+        KADO_KYU = True
+        a = [x for x in a if x != "--kado-kyu"]
     if not a:
         print(__doc__); return
     cmd = a[0]

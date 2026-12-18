@@ -1,6 +1,9 @@
 """1鞍の結果を、**人気と払戻金つき**で取る ── 楽天の競走成績ページ。ログイン不要。
 
-  python3 kekka.py <RACEID> [--json 出力.json]
+  python3 kekka.py <RACEID> [--json 出力.json] [--kado-kyu]
+
+  --kado-kyu … コーナーの札「向正面」を捨てる**旧の形**に戻す（2026-12-18 より前）。
+               環境変数 `KADO_KYU=1` でも同じ。くわしくは下の★★。
 
 RACEID は18桁。**base16（16桁）＋ RR（2桁）**。base16 の意味は syutuba.py の冒頭。
 
@@ -52,14 +55,40 @@ RACEID は18桁。**base16（16桁）＋ RR（2桁）**。base16 の意味は sy
     数字だけの札に絞っていたので**6段のうち2段しか拾えず**、
     `c1`＝1角・`c4`＝2角 になっていた（2026-11-14 に直した）。
     同じ日に `harvest.py` の `corners()` も直してある（頁の順のリストを返す）。
+
+── ★★ 札には「角」が付かないものがある ──「向正面」（2026-12-18 に直した。ルール169）
+
+  川崎900mは**2角から発走する**ので、頁には角が**3段**並ぶ。
+
+    向正面 (3,8),7,(9,10),6-(2,5),1
+    ３角   (3,8),(9,10)-7,(6,5)-2-1
+    ４角   3,8,10,7,9-6,5-2-1
+
+  札に「角」を要求する正規表現だったので、**「向正面」の段を丸ごと捨てていた**。
+  その結果 `corner[0]` が3角になり、`c1` と `tsuka[0]` が**3角の通過順**だった。
+  出馬表側（`syutuba.py` の `tsuka`）は川崎900mで**3点**持っているので、
+  図の `c1`（向正面）と検証の `c1`（3角）が**別の地点どうしで比べられていた**。
+  ルール169のとおり、これだけで 2026-12-14 の逃げ馬の採点が 3/12 → 5/12 に動く。
+
+  実データで数えた（2026-12-18・116鞍を取り直して札を調べた）──
+  **「向正面」が出るのは川崎900mだけ**（7/7鞍。今日の1Rを入れて8/8）。
+  他の向正面スタート（大井1000/1200/1400m・浦和800m・船橋1000/1200m・
+  川崎2000/2100m・船橋2200/2400m）は**1鞍も出さない**。
+
+  直したので川崎900mは `corner` が3段・`tsuka` が3点になり、
+  `c1` は**向正面**（＝最初に記録された地点）になる。他の鞍は1つも変わらない。
+  旧（向正面を捨てる）に戻す口 … `--kado-kyu` または環境変数 `KADO_KYU=1`。
 """
-import re, sys, json, time, unicodedata, subprocess
+import re, os, sys, json, time, unicodedata, subprocess
 
 PERF = "https://keiba.rakuten.co.jp/race_performance/list/RACEID/"
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36")
 SLEEP = 1.2
 STUB_LEN = 20000          # 楽天の正常なページはこれより長い
+MUKOU = "向正面"           # 角の付かない札（川崎900m）
+# ★ --kado-kyu / KADO_KYU=1 で「向正面」を捨てる旧の形に戻す（2026-12-18 より前）
+KADO_KYU = os.environ.get("KADO_KYU") == "1"
 
 # 払戻金の並べる順。馬複は他社の「馬連」
 PAYORD = ["単勝", "複勝", "枠単", "枠複", "馬複", "馬単", "ワイド", "三連複", "三連単"]
@@ -198,13 +227,17 @@ def parse(h, rid):
     corner = []
     mcn = re.search(r'summary="コーナー通過順位"(.*?)</table>', h, re.S)
     if mcn:
+        # ★ 札は「３角」だけでなく「１周３角」の形もある（大井2400m）。
+        #   数字だけに絞っていたので6段のうち2段しか拾えず、
+        #   c1＝1角・c4＝2角 になっていた（2026-11-14 に直した）
+        # ★★ さらに「角」の付かない札「向正面」がある（川崎900m）。
+        #   捨てていたので corner[0] が3角になっていた（2026-12-18 に直した。ルール169）
+        lab = (r'[^<]*[１２３４1234]角' if KADO_KYU else
+               r'[^<]*[１２３４1234]角|向正面')
         for kaku, raw in re.findall(
-                # ★ 札は「３角」だけでなく「１周３角」の形もある（大井2400m）。
-                #   数字だけに絞っていたので6段のうち2段しか拾えず、
-                #   c1＝1角・c4＝2角 になっていた（2026-11-14 に直した）
-                r'<th scope="row">\s*([^<]*[１２３４1234])角\s*</th>\s*'
+                r'<th scope="row">\s*(' + lab + r')\s*</th>\s*'
                 r'<td[^>]*>\s*([0-9(),=\- ]+?)\s*</td>', mcn.group(1), re.S):
-            corner.append({"kaku": kaku + "角", "raw": raw, "seq": seq(raw)})
+            corner.append({"kaku": kaku, "raw": raw, "seq": seq(raw)})
 
     # ── 全着順
     i = h.find("全着順")
@@ -337,7 +370,11 @@ def show(v):
 
 
 def main():
+    global KADO_KYU
     a = sys.argv[1:]
+    if "--kado-kyu" in a:
+        KADO_KYU = True
+        a = [x for x in a if x != "--kado-kyu"]
     if not a or not re.fullmatch(r"\d{18}", a[0]):
         print(__doc__); return
     rid = a[0]

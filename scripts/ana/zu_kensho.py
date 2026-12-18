@@ -41,6 +41,32 @@ import tenkai_zu as TZ
 
 BK = [(0, .2), (.2, .4), (.4, .6), (.6, .8), (.8, 1.01)]
 
+# ★★ 2026-12-18、**同着（括弧）を平たく数えていたのを直した**（CLAUDE.md ルール170）。
+#   旧に戻す口は `--kado-old`。
+KADO_OLD = '--kado-old' in sys.argv
+
+
+def kado_rank(sq):
+    """コーナーの並び（`kekka.py` の `seq()` が作るグループ列）→ `{馬番: 順位}`。
+
+    **括弧の中は同位**で、次のグループは同位の頭数ぶん飛ばす（標準の競技順位）。
+    `(7,9),4` なら **7:1 / 9:1 / 4:3**。`kekka.py` の `pos_of()` と同じ数え方で、
+    結果jsonの `c1` / `c4` も当日捕捉（`tsuka_data.jsonl`）もこちらに揃っている。
+
+    ★★ 2026-12-18 まで、このファイルだけが**括弧を平たく数えていた**
+      （`{u: i+1 for i, u in enumerate(平らにした列)}`。`(7,9),4` を 7:1 / 9:**2** / 4:3）。
+      12/14 川崎の1R〜3R（27頭）で突き合わせると**同位版が27/27・平たい版は17/27**
+      （CLAUDE.md ルール170）。**4角は同着がほとんど無いので値はほぼ動かず、
+      動くのは「最初の角」の表のほう。**
+    ★ 旧の数え方に戻す口は **`--kado-old`**。
+    """
+    out, p = {}, 1
+    for g in sq:
+        for i, u in enumerate(g):
+            out[u] = (p + i) if KADO_OLD else p
+        p += len(g)
+    return out
+
 
 def rel(x, n):
     return None if (x is None or n < 2) else (x - 1) / (n - 1)
@@ -61,7 +87,7 @@ def zu_meas(card, rs, R, ven, choku):
     返すのは `(図の並び, 実際の列, 相対位置の辞書)`。
       図の並び … `rows_of()`（＝`TZ.row_of()`）の `pos` で並べたもの。**図の横位置そのもの**
       実際の列 … 結果jsonの `corner` の、1枚目なら**最初の**角・直線なら**最後の**角のグループ列
-      相対位置 … `i/(len-1)`（先頭0・最後方1）
+      相対位置 … `(順位-1)/(頭数-1)`（先頭0・最後方1）。**順位は括弧＝同位**（`kado_rank()`）
 
     ★ 2026-12-11 に `run()` の中から切り出した。**数え方を2つ持たないため**
       ── `joken()` が別の数え方を書くと、ルール106（図と別の値を測る事故）を
@@ -74,8 +100,10 @@ def zu_meas(card, rs, R, ven, choku):
                 key=lambda r: r['pos'])
     if len(pp) < 2:
         return None
-    seq = [u for g in d['corner'][-1 if choku else 0]['seq'] for u in g]
-    return pp, seq, {u: i / (len(seq) - 1) for i, u in enumerate(seq)}
+    gs = d['corner'][-1 if choku else 0]['seq']
+    seq = [u for g in gs for u in g]
+    rk = kado_rank(gs)                       # ★ 括弧＝同位（ルール170）。旧は `--kado-old`
+    return pp, seq, {u: (rk[u] - 1) / (len(seq) - 1) for u in seq}
 
 
 def load(resdir):
@@ -520,10 +548,8 @@ def run(card, rs, ven, Rs, lab, CY=None):
         n = len(hs)
         ag = sorted([v for v in hs if v.get('agari')], key=lambda v: v['agari'])
         ar = {v['ub']: i + 1 for i, v in enumerate(ag)}
-        fc = {}
-        if d.get('corner'):
-            sq = [u for g in d['corner'][0]['seq'] for u in g]
-            fc = {u: i + 1 for i, u in enumerate(sq)}
+        # ★ 括弧＝同位（ルール170）。`(7,9),4` は 7:1 / 9:1 / 4:3。旧は `--kado-old`
+        fc = kado_rank(d['corner'][0]['seq']) if d.get('corner') else {}
         for v in hs:
             in3 = v['chaku'] <= 3
             w = v.get('waku')
