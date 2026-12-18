@@ -419,6 +419,25 @@ def ana_pick(rows):
     return an if ANA_MAX <= 0 else an[:ANA_MAX]
 
 
+# ★ 2026-12-18、「追い切りなし」の札は**今回の追い切りが0本**の馬に出す（CLAUDE.md ルール130）。
+#   それまでは `nrun`（cyokyo.py が数えた行の数）が0のときだけ出していたが、
+#   競馬ブックの調教表には**日付の欄が「■」「◇」の参照行**（前走時などの追い切り）と
+#   JRA の「ベスト」の行も入っていて、`nrun` に数えられていた。
+#   12/18 川崎 3R⑨（連闘のため軽め）・4R⑥（追切り手控え）は参照行2行だけで nrun=2 になり、札が出なかった。
+#   いまは「日付の欄が数字で始まる行（☆の最終追い切りを含む今回の時計）」が0本なら札を出す。
+#   ☆（oikiri=True）の本数では判定しない ── JRA 所属馬の表には☆の行が無く、今回の時計があっても0になるため。
+#   json の形は変えていない（runs が無い古い json は nrun で判定）。戻す口は `--oikiri-old`。
+OIKIRI_OLD = False   # True なら今までの判定（nrun が0のときだけ札）
+
+
+def _konkai_0(z):
+    """今回の追い切り（日付の欄が数字で始まる行）が0本なら True。"""
+    runs = z.get('runs')
+    if runs is None:
+        return not z.get('nrun')
+    return not any(re.match(r'\d', (r.get('date') or '')) for r in runs)
+
+
 def cyo_tags(z):
     """調教1頭ぶんから札のHTMLを返す。渡されていなければ空（＝何も言わない）。"""
     if not (CYOKYO and z):
@@ -432,7 +451,7 @@ def cyo_tags(z):
     elif '↓' in ya or '↘' in ya:
         s += '<span class="cdn">下降</span>'
         yaji = True
-    if not z.get('nrun'):
+    if (not z.get('nrun')) if OIKIRI_OLD else _konkai_0(z):
         s += '<span class="cno">追い切りなし</span>'
     # ★ 2026-11-15、ユーザーの指示 ──「好調教の馬をわかるようにしたいんだよね」。
     #   総評の一言は**矢印が付いた馬（↗／↓）にだけ**小さく添える。
@@ -1882,7 +1901,7 @@ def main():
         CHOKU_GOAL_R = CHOKU_GOAL_R | {'川崎'}
     global OLD_C4, OLD_NOMB, POS_MEDIAN, FUTATSU, SWAPDU, NOPAST_CENTER
     global POS_MAZERU, POS_NAMA, DAN_NAMA, SUITEI, BABA_TAG, CYOKYO, CYO_HYO, CYO, SAGARU
-    global CYO_KOTO
+    global CYO_KOTO, OIKIRI_OLD
     global TAG_OLD
     global AGARI, BABA_N, CHOKU, OBI, OBI_NONAME, NIGE, AGE, AGE_OLD, ANATAG, ANA_NIN
     global ANA_NONIN, ANA_MAX, ANA_MAE, FUTATSU_DP, FURYO_SOTO, FURYO_ALL, JK_NINHI, JKN, KEIKOU, KK, SENTE4, SENTE4_OLD, NINMIX, SHRINK, KYORI, WAKU1, PACE_AUTO, SENTOKEN, PACE_OLD, VEN_OLD, KINSEI_OLD, OTHER_OLD, PZ_OLD, MAP_OLD, JKMID_OLD, NASHI_OLD, IPPON_OLD
@@ -1972,6 +1991,7 @@ def main():
     #   データは `--cyokyo <json>` で**外から渡す**（図の中から競馬ブックを叩かない）。
     #   止める口は `--no-cyokyo`、総評の一言も出す口は `--cyokyo-hyo`。
     CYOKYO = '--no-cyokyo' not in a
+    OIKIRI_OLD = '--oikiri-old' in a      # 追い切りなしの判定を元に戻す口（ルール130）
     SAGARU = '--sagaru' in a          # ▼の札を元に戻す口
     CYO_HYO = '--cyokyo-hyo' in a
     CYO_KOTO = '--no-hitokoto' not in a   # 馬名の下の一言を出さない口（2026-11-20）
