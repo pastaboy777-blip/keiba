@@ -59,6 +59,9 @@
   --makekata-nashi    理由の欄に「／負け方 …」を書かず、図の札も出さない(前のとおり)。既定(2026-12-14〜)は、赤で予想4角が後ろ1/3か
                       外枠(馬番が頭数の2/3より外)なら「届かず注意」、白で予想4角が前1/3かつ予想上がり順位が下半分なら「止まり注意」。
                       表示だけで、赤白の選び方は1頭も変えない(12/12・12/13: 赤の負けは間に合わず・外回し、白の負けは止まった)
+  --maenokori         前残りの日(同じ場・芝ダの終わった鞍が3鞍以上で、勝ち馬に4角後ろ1/3が0頭)に、予想4角が後ろ1/3の赤を1頭だけ
+                      前2/3の予想上がり最上位と入れ替える(外した馬は白に回す)。重賞の芝では入れ替えない。既定はしない
+                      (12/12・12/13・12/19 で試すと、12/12 は良く、12/13・12/19 は悪くなった。12/19 中京12R は勝ち馬⑭を赤から下げた)
   --mae-me-nashi      理由の欄に「／前へ行く目 …」を書かず、図の1角の「前へ行く目あり」の札も出さない(前のとおり)。既定(2026-12-18〜)は、
                       前走の1角が予想1角より0.2以上前で、予想1角が前半(相対0.5未満)の馬(印に関係なく)を並べる。
                       --mae-me-zen で後ろ半分の馬も並べる(2026-12-18 の最初の形)。表示だけで、赤白の選び方は1頭も変えない
@@ -369,6 +372,67 @@ def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grad
     return dict(r=rno, k=f"{sf}{r['dist']}", red=red, white=white, why=why, nige=nige, sento=sento)
 
 
+# ---- 前残りの日の赤の入れ替え(2026-12-19〜。notes/live/20261219_jra_kensho.md) ----
+# 12/12・12/13・12/19 の3日、前が残る日に「後ろ・上がり上位」の赤が届かなかった。
+# その日の同じ場・同じ芝ダで、この鞍より前の番号の鞍の結果が3鞍以上あり、その勝ち馬に4角後ろ1/3(相対2/3以上)が0頭なら
+# 「前残りの日」とみて、赤のうち予想4角が後ろ1/3の馬を1頭だけ、予想4角が前2/3で予想上がり順位が最上位の馬と入れ替える。
+# 外した馬は白の先頭に回す(消さない)。重賞の芝(中団〜後ろの上がり上位を必ず白に入れる作法)ではしない。
+# 既定はしない(--maenokori で使う)。12/12・12/13・12/19 の3日で試すと2日悪くなった(notes/live/20261219_jra_kensho.md)。
+_DAY_RES: dict = {}
+
+
+def maenokori_day(date: str, place: str, sf: str, rno: int):
+    """(終わった鞍の数, 勝ち馬のうち4角後ろ1/3の数)。結果は data/jra/races.jsonl の、その日のこの鞍より前の番号の鞍。"""
+    if date not in _DAY_RES:
+        rows = []
+        p = JRA / "races.jsonl"
+        if p.exists():
+            for line in p.open(encoding="utf-8"):
+                if f'"{date}"' not in line:
+                    continue
+                d = json.loads(line)
+                if d.get("date") == date:
+                    rows.append(d)
+        _DAY_RES[date] = rows
+    n_r, ushiro = 0, 0
+    for d in _DAY_RES[date]:
+        if d.get("place") != place or d.get("surface") != sf or int(d["race_id"][-2:]) >= rno:
+            continue
+        w = [x for x in d.get("result") or [] if x.get("finish_pos") == 1 and x.get("corner_pos")]
+        n = d.get("field_size") or len(d.get("result") or [])
+        if not w or n < 2:
+            continue
+        c = w[0]["corner_pos"]
+        c4 = int(c[-1]) if not isinstance(c, str) else int(re.findall(r"\d+", c)[-1])
+        n_r += 1
+        ushiro += (c4 - 1) / (n - 1) >= 2 / 3
+    return n_r, ushiro
+
+
+def maenokori(date: str, place: str, r: dict, x: dict, grade: str) -> dict:
+    """前残りの日なら、後ろ1/3の赤を1頭だけ前2/3の上がり最上位と入れ替える。当たらなければ x をそのまま返す。"""
+    rno, sf, nk = int(r["rno"]), r["surface"], r["n_known"]
+    if not x.get("red") or (sf == "芝" and grade and grade[0] == "G"):
+        return x
+    n_r, ushiro = maenokori_day(date, place, sf, rno)
+    if n_r < 3 or ushiro:
+        return x
+    hs = {h["ub"]: h for h in r["horses"]}
+    back = [u for u in x["red"] if hs.get(u, {}).get("o4") and hs[u]["o4"] > nk * 2 / 3]
+    if not back:
+        return x
+    down = max(back, key=lambda u: hs[u]["o4"])
+    cand = sorted([h for h in r["horses"] if h.get("o4") and h["o4"] <= nk * 2 / 3 and h.get("ag") and h["ub"] not in x["red"]],
+                  key=lambda h: (h["ag"], h["o4"]))
+    if not cand:
+        return x
+    up = cand[0]["ub"]
+    red = [up if u == down else u for u in x["red"]]
+    white = [down] + [u for u in x["white"] if u not in (down, up)]
+    why = x["why"] + f"／前残りの日(この場の{'芝' if sf == '芝' else 'ダ'}{n_r}鞍で勝ち馬の4角後ろ1/3が0頭)で後ろの赤{M[down]}を白に下げ、前2/3の上がり最上位{M[up]}を赤に"
+    return dict(x, red=red, white=white, why=why)
+
+
 YASUMI_DAYS = 180   # 前走からこの日数を超えると「休み明け」の札(表示だけ。赤白の選び方は変えない)
 
 
@@ -514,6 +578,8 @@ def main() -> None:
                     help="展開図の予想の前後の端を縮めない(jra_tenkai_zu.py --zure-hosei-nashi。2026-12-12 より前の形)")
     ap.add_argument("--mae-me-nashi", action="store_true",
                     help="理由の欄に「／前へ行く目 …」を書かず、図の「前へ行く目あり」の札も出さない(2026-12-18 より前の形)")
+    ap.add_argument("--maenokori", action="store_true",
+                    help="前残りの日に後ろの赤を1頭だけ前2/3の上がり最上位と入れ替える(既定はしない。12/12・12/13・12/19 で3日中2日悪くなったため)")
     ap.add_argument("--mae-me-zen", action="store_true",
                     help="「前へ行く目」を予想1角の後ろ半分の馬にも付ける(2026-12-18 の最初の形。jra_tenkai_zu.py に渡す)")
     ap.add_argument("--makekata-nashi", action="store_true",
@@ -562,6 +628,8 @@ def main() -> None:
                 rno = int(r["rno"])
                 x = pick(p, r, soto.get(rno), a.nige_shiro, drop.get((p, rno), set()), grade.get(rno, ""), lab.get(rno, ""),
                          oginai=not a.no_oginai, juushou_tk=not a.juushou_old)
+                if a.maenokori:
+                    x = maenokori(a.date, p, r, x, grade.get(rno, ""))
                 key, cur = str(rno), races.get(str(rno), {})
                 note = ""
                 if (p, rno) in force:
