@@ -66,6 +66,9 @@
                       前走の1角が予想1角より0.2以上前で、予想1角が前半(相対0.5未満)の馬(印に関係なく)を並べる。
                       --mae-me-zen で後ろ半分の馬も並べる(2026-12-18 の最初の形)。表示だけで、赤白の選び方は1頭も変えない
                       (notes/live/20261218_jra_kaizen.md: 予想より前で運んだ馬にこの材料が多かった日が4日中3日)
+  --bure-nashi        理由の欄に「／位置ぶれ大 …」を書かず、図の1角の「位置ぶれ大」の札も出さない(前のとおり)。既定(2026-12-20〜)は、
+                      近5走のうち同じ芝ダの走(3走以上)の1角の相対位置の標準偏差が0.22以上の馬を並べる。表示だけで、赤白・予想の並びは変えない
+                      (notes/live/20261220_jra_kensho.md: 12/12・12/13・12/19・12/20 の4日とも、この札の馬のほうが予想とのずれが大きかった)
 
 marks に書く形(場ごと): {"circle": "R:赤;…", "circle2": "R:白;…", "circle_each": true,
   "races": {"R": {"k": "ダ1600", "red": [...], "white": [...], "why": "…"}}}。既にある鍵(red_mae など)は残す。
@@ -132,7 +135,7 @@ def dump_place(date: str, place: str, data: str, zu_args: list[str]) -> list[dic
         o4 = {r["ub"]: i + 1 for i, r in enumerate(known)}
         hs = [{"ub": r["ub"], "name": r["name"], "pos": r.get("pos"), "o4": o4.get(r["ub"]), "ag": rk.get(r["ub"]),
                "nashi": r.get("pos") is None and not r.get("jnashi"), "jnashi": bool(r.get("jnashi")),
-               "kouho": r.get("kouho") or [], "maeme": bool(r.get("maeme"))} for r in sorted(rows, key=lambda r: r["ub"])]
+               "kouho": r.get("kouho") or [], "maeme": bool(r.get("maeme")), "bure": r.get("bure")} for r in sorted(rows, key=lambda r: r["ub"])]
         res.append({"rno": fc._rno, "surface": surf, "dist": dist, "n": len(rows), "n_known": len(known),
                     "nige": hn[0]["ub"] if hn else None, "horses": hs})
     return res
@@ -503,6 +506,12 @@ def maeme_text(r: dict) -> str:
     return ("／前へ行く目 " + "".join(M[u] for u in us)) if us else ""
 
 
+def bure_text(r: dict) -> str:
+    """理由の欄の後ろに足す「／位置ぶれ大 ④⑩」(近5走・同じ芝ダの1角のばらつきが大きい馬。表示だけ)。いなければ空。"""
+    us = [h["ub"] for h in r["horses"] if h.get("bure")]
+    return ("／位置ぶれ大 " + "".join(M[u] for u in us)) if us else ""
+
+
 def circ_str(races: dict, key: str) -> str:
     return ";".join(f"{r}:{','.join(map(str, v[key]))}" for r, v in sorted(races.items(), key=lambda kv: int(kv[0])) if v.get(key))
 
@@ -578,6 +587,8 @@ def main() -> None:
                     help="展開図の予想の前後の端を縮めない(jra_tenkai_zu.py --zure-hosei-nashi。2026-12-12 より前の形)")
     ap.add_argument("--mae-me-nashi", action="store_true",
                     help="理由の欄に「／前へ行く目 …」を書かず、図の「前へ行く目あり」の札も出さない(2026-12-18 より前の形)")
+    ap.add_argument("--bure-nashi", action="store_true",
+                    help="理由の欄に「／位置ぶれ大 …」を書かず、図の1角の「位置ぶれ大」の札も出さない(2026-12-20 より前の形)")
     ap.add_argument("--maenokori", action="store_true",
                     help="前残りの日に後ろの赤を1頭だけ前2/3の上がり最上位と入れ替える(既定はしない。12/12・12/13・12/19 で3日中2日悪くなったため)")
     ap.add_argument("--mae-me-zen", action="store_true",
@@ -609,7 +620,7 @@ def main() -> None:
                 + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--zure-hosei-k4-mae"] if a.zure_hosei_k4_mae else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else []) \
                 + (["--mae-me-zen"] if a.mae_me_zen else [])
             if a.png_only:
-                make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []) + (["--mae-me-nashi"] if a.mae_me_nashi else []))
+                make_png(a.date, p, marks["nerai"][p], data, zu_args, a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []) + (["--mae-me-nashi"] if a.mae_me_nashi else []) + (["--bure-nashi"] if a.bure_nashi else []))
                 continue
             rows = dump_place(a.date, p, data, zu_args)
             soto, lab, grade = {}, {}, {}
@@ -647,6 +658,8 @@ def main() -> None:
                     x["why"] = re.sub(r"／負け方 .*$", "", x["why"]) + makekata_text(r, x["red"], x["white"])
                 if not a.mae_me_nashi:   # 表示だけ(赤白は変えない)。理由に前の欄があれば差し替える
                     x["why"] = re.sub(r"／前へ行く目 .*$", "", x["why"]) + maeme_text(r)
+                if not a.bure_nashi:   # 表示だけ(赤白は変えない)。理由に前の欄があれば差し替える
+                    x["why"] = re.sub(r"／位置ぶれ大 .*$", "", x["why"]) + bure_text(r)
                 print(p, f"{rno:>2}R", x["k"], "赤", "".join(M[u] for u in x["red"]) or "—",
                       "白", "".join(M[u] for u in x["white"]) or "—", x["why"] + note)
                 if a.nige_shiro:
@@ -667,7 +680,7 @@ def main() -> None:
             for p in places:
                 make_png(a.date, p, marks["nerai"][p], data, (a.zu_args.split() if a.zu_args is not None else morning[p]["zu_args"])
                          + (["--zure-hosei-nashi"] if a.zure_hosei_nashi else []) + (["--zure-hosei-k4-mae"] if a.zure_hosei_k4_mae else []) + (["--nashi-kishu-nashi"] if a.nashi_kishu_nashi else []) + (["--mae-me-zen"] if a.mae_me_zen else []),
-                         a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []) + (["--mae-me-nashi"] if a.mae_me_nashi else []))
+                         a.zu_extra.split() + (["--kankaku-nashi"] if a.kankaku_nashi else []) + (["--makekata-nashi"] if a.makekata_nashi else []) + (["--mae-me-nashi"] if a.mae_me_nashi else []) + (["--bure-nashi"] if a.bure_nashi else []))
     finally:
         if data != str(a.pace_data or JRA / f"all_{ymd}.jsonl"):
             os.unlink(data)

@@ -266,6 +266,8 @@ def build(past: dict, waku: dict, *, place: str, dist: int, surface: str, baba: 
     mark_kouho(rows, place=place, dist=dist, surface=surface)
     if not MAE_ME_NASHI:
         mark_mae_me(rows)
+    if not BURE_NASHI:
+        mark_bure(rows, past, surface=surface)
     return fc, rows, rk
 
 
@@ -297,6 +299,33 @@ def mark_mae_me(rows):
         zen1 = (c0 - 1) / (last["n"] - 1)
         if zen1 <= (1 - f) - MAE_ME_SA and (MAE_ME_ZEN or (1 - f) < 0.5):
             r["maeme"] = True
+
+
+# ---- 位置ぶれ大(2026-12-20。notes/live/20261220_jra_kensho.md「隊列の精度」) ----
+# 近5走のうち今日と同じ芝ダの走(3走以上)の1角の相対位置(0=先頭)の標準偏差が BURE_SD 以上の馬に、1角の盤面で「位置ぶれ大」の札(表示だけ)。
+# 12/12・12/13・12/19・12/20(印を打った鞍)の4日とも、札ありの馬のほうが予想とのずれ(1角・4角の絶対値平均)が大きかった。
+# 予想の置き方・赤白の選び方は変えない。条件の材料なし・過去走なし・古い材料の馬(予想4角 pos が無い馬)には付けない。--bure-nashi で出さない。
+BURE_NASHI = False
+BURE_SD = 0.22
+
+
+def bure_sd(runs, surface):
+    v = []
+    for x in runs[:5]:
+        c = x.get("corner")
+        c = c if isinstance(c, list) else [int(y) for y in re.findall(r"\d+", str(c or ""))]
+        if x.get("surface") == surface and c and (x.get("n") or 0) > 1:
+            v.append((int(c[0]) - 1) / (x["n"] - 1))
+    return st.pstdev(v) if len(v) >= 3 else None
+
+
+def mark_bure(rows, past, *, surface):
+    for r in rows:
+        if r.get("pos") is None:
+            continue
+        sd = bure_sd((past.get(r["ub"]) or {}).get("runs") or [], surface)
+        if sd is not None and sd >= BURE_SD:
+            r["bure"] = round(sd, 2)
 
 
 ZURE_HOSEI_NASHI = False   # --zure-hosei-nashi: 予想の前後の端を縮めない(2026-12-12 より前の形)
@@ -1729,7 +1758,8 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         if yon:   # 2枚目は札を付けない(番号と馬名だけ。過去走なしの札だけ残す)
             return G + CW * max(0, len(r.get("name") or "") - 7) + ((80 if r.get("jnashi") else 58) * TS if r.get(k) is None else 0)
         nt = (1 if kikou_tag(r["ub"]) else 0) + (1 if r.get(k) is None else 0) + (1 if lb0 else 0) + (0.4 if r.get("jnashi") else 0) \
-            + (0.7 if r.get("zmae") else 0) + (1.3 if r.get("maeme") else 0)
+            + (0.7 if r.get("zmae") else 0) + (1.3 if r.get("maeme") else 0) \
+            + (1.0 if r.get("bure") else 0)
         nk = len(kb_list(r["ub"], r.get("name")))   # 厩舎の話の札(短いので 1つ +40px)
         nkh = 0 if KOUHO_OFF else len(r.get("kouho") or [])   # 候補の札(1つ +50px)
         return G + CW * max(0, len(r.get("name") or "") - 7) + (58 * nt + 40 * nk + 50 * nkh + (66 if r["ub"] in ANA else 0)) * TS
@@ -1819,6 +1849,8 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
             tag += "".join('<span class="kko">%s</span>' % t for t in r.get("kouho") or [])
         if r.get("maeme"):   # 前走の1角が予想1角より 0.2 以上前(表示だけ。--mae-me-nashi で付かない)
             tag += '<span class="knd" style="background:#2f6f4f;color:#fff">前へ行く目あり</span>'
+        if r.get("bure"):   # 近5走(同じ芝ダ)の1角のばらつきが大きい(表示だけ。--bure-nashi で付かない)
+            tag += '<span class="knd" style="background:#6b4f8a;color:#fff">位置ぶれ大</span>'
         if r["ub"] in ANA:
             tag += '<span class="kana">穴 下げない</span>'
         if yon:
@@ -2687,6 +2719,8 @@ def main() -> None:
                     help="1角の盤面に「前へ行く目あり」(前走の1角が予想1角より0.2以上前)の札を出さない(2026-12-18 より前の形)")
     ap.add_argument("--mae-me-zen", action="store_true",
                     help="「前へ行く目あり」を予想1角の後ろ半分の馬にも付ける(2026-12-18 の最初の形)")
+    ap.add_argument("--bure-nashi", action="store_true",
+                    help="1角の盤面に「位置ぶれ大」(近5走・同じ芝ダの1角の標準偏差0.22以上)の札を出さない(2026-12-20 より前の形)")
     ap.add_argument("--makekata-nashi", action="store_true",
                     help="丸を付けた馬に赤「届かず注意」・白「止まり注意」の札を出さない(2026-12-14 より前の形)")
     ap.add_argument("--kankaku-nashi", action="store_true",
@@ -2726,8 +2760,9 @@ def main() -> None:
     global MAKEKATA_NASHI, MAE_ME_NASHI
     MAKEKATA_NASHI = a.makekata_nashi
     MAE_ME_NASHI = a.mae_me_nashi
-    global MAE_ME_ZEN
+    global MAE_ME_ZEN, BURE_NASHI
     MAE_ME_ZEN = a.mae_me_zen
+    BURE_NASHI = a.bure_nashi
     ZURE_HOSEI_NASHI = a.zure_hosei_nashi
     global ZURE_HOSEI_K4_MAE
     ZURE_HOSEI_K4_MAE = a.zure_hosei_k4_mae
