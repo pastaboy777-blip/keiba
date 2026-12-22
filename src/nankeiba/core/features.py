@@ -4,6 +4,10 @@
 「叩き良化・乗り替わり・競馬場替わり・距離変更」などの手を使って
 今日のレースで走らせにいくゲーム、という捉え方に基づく。
 
+中央競馬(JRA)にも対応する。競馬場から主催を判定し、出走間隔プライアを
+JRA 用に切り替える。芝/ダート替わり(surface_fit)と、メンバー構成から決まる
+展開利(tenkai, core/tenkai.py)も特徴量に含む。
+
 馬1頭について、過去走(RunRecord 列)と今回のレース条件(RaceContext)から
 強さスコアを算出する。スコアは Plackett-Luce のストレングス exp(score) に使う。
 
@@ -16,6 +20,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Sequence
 
+from . import course as cs
 from . import interval as iv
 
 
@@ -43,6 +48,8 @@ class RaceContext:
     jockey: str | None = None
     trainer: str | None = None
     baba: str | None = None   # 馬場状態 '良'/'稍'/'重'/'不'
+    surface: str | None = None  # '芝' / 'ダ'(None は不明。南関はダート)
+    tenkai_adv: float | None = None  # 展開利(core/tenkai.forecast で算出。None は 0 扱い)
 
 
 @dataclass
@@ -89,14 +96,27 @@ def starts_since_layoff(
     return count
 
 
-def tatakii_bonus(n: int) -> float:
-    """叩き○走目に応じた加点。2〜3走目をピークにする。
+# 手設定の叩き加点プライア。2〜3走目をピークにする。
+# 1走目(休み明け)はまだズブいので低め、2〜3走目で最大、その後は緩やかに低下。
+# 実データからは priors.learn_tatakii_bonus で推定して差し替えられる。
+TATAKII_PRIOR: dict[int, float] = {1: -0.10, 2: 0.10, 3: 0.12, 4: 0.05, 5: 0.0}
 
-    1走目(休み明け)はまだズブいので低め、2〜3走目で最大、その後は緩やかに低下。
+
+def tatakii_bonus(n: int, table: dict[int, float] | None = None) -> float:
+    """叩き○走目に応じた加点。既定は手設定プライア、table で上書き可能。
+
+    table を渡した場合、その最大キーを超える n はそのキーの値にクランプする
+    (learn_tatakii_bonus は max_n 以上を1つに集約するため)。
     """
-    table = {1: -0.10, 2: 0.10, 3: 0.12, 4: 0.05, 5: 0.0}
-    if n in table:
-        return table[n]
+    if table is not None:
+        if n in table:
+            return table[n]
+        max_key = max(table) if table else 0
+        if n > max_key and max_key in table:
+            return table[max_key]
+        return 0.0
+    if n in TATAKII_PRIOR:
+        return TATAKII_PRIOR[n]
     return -0.05  # 使い込み気味
 
 
@@ -121,6 +141,31 @@ def jockey_change_signal(
     return jockeys.get(ctx.jockey) - jockeys.get(runs[0].jockey)
 
 
+def _norm_surface(s: str | None) -> str | None:
+    if not s:
+        return None
+    return "芝" if s.startswith("芝") else "ダ"
+
+
+def _same_surface(r: iv.RunRecord, ctx: "RaceContext") -> bool:
+    """今回と同じ馬場(芝/ダ)の走か。どちらかが不明なら True(絞り込まない)。"""
+    a, b = _norm_surface(r.surface), _norm_surface(ctx.surface)
+    return a is None or b is None or a == b
+
+
+def surface_fit(runs: Sequence[iv.RunRecord], ctx: "RaceContext", baseline: float) -> float:
+    """芝/ダート適性。今回と同じ馬場での自身比相対成績(データ無しは 0)。
+
+    中央で重要な「芝→ダ替わり」「ダ→芝替わり」を拾う。南関(全ダート)では
+    全走が同じ馬場なので ≈0 になり影響しない。
+    """
+    today = _norm_surface(ctx.surface)
+    if today is None:
+        return 0.0
+    vals = [r.finish_strength() - baseline for r in runs if _norm_surface(r.surface) == today]
+    return sum(vals) / len(vals) if vals else 0.0
+
+
 def _place_aptitude(runs: Sequence[iv.RunRecord], place: str, baseline: float) -> float:
     vals = [r.finish_strength() - baseline for r in runs if r.place == place]
     return sum(vals) / len(vals) if vals else 0.0
@@ -135,7 +180,7 @@ def place_change_fit(
 
     替わりが無くてもその舞台が得意なら加点。データが無ければ 0。
     """
-    return _place_aptitude(runs, ctx.place, baseline)
+    return _place_aptitude([r for r in runs if _same_surface(r, ctx)], ctx.place, baseline)
 
 
 def distance_change_fit(
@@ -149,7 +194,7 @@ def distance_change_fit(
     vals = [
         r.finish_strength() - baseline
         for r in runs
-        if abs(r.distance - ctx.distance) <= band
+        if abs(r.distance - ctx.distance) <= band and _same_surface(r, ctx)
     ]
     return sum(vals) / len(vals) if vals else 0.0
 
@@ -239,6 +284,8 @@ FEATURE_NAMES: list[str] = [
     "place_fit",      # 競馬場替わり適性
     "distance_fit",   # 距離変更適性
     "fatigue",        # 使い込み疲労(負)
+    "surface_fit",    # 芝/ダート適性(中央の芝ダ替わり)
+    "tenkai",         # 展開利(ペース×脚質×コース形状)
 ]
 
 
@@ -259,6 +306,8 @@ class ScoreWeights:
     place_fit: float = 0.5
     distance_fit: float = 0.5
     fatigue: float = 1.0
+    surface_fit: float = 0.6
+    tenkai: float = 0.8
 
     def as_dict(self) -> dict[str, float]:
         return {f: getattr(self, f) for f in FEATURE_NAMES}
@@ -275,10 +324,13 @@ def horse_features(
     jockeys: ConnStats | None = None,
     trainers: ConnStats | None = None,
     interval_prior: dict[str, float] | None = None,
+    tatakii_table: dict[int, float] | None = None,
 ) -> dict[str, float]:
     """馬1頭の特徴量ベクトル(重みをかける前の生の値)。
 
     「ズブい馬を走らせる」観点を数値化したもの。スコア = Σ 重み×特徴量。
+    interval_prior / tatakii_table を渡すと、間隔・叩きのプライアを
+    実データ学習値(priors.learn_*)で上書きできる。
     """
     jockeys = jockeys or ConnStats()
     trainers = trainers or ConnStats()
@@ -290,13 +342,15 @@ def horse_features(
         (_parse_date(ctx.date) - _parse_date(runs[0].date)).days if runs else None
     )
     baseline = profile.ability_baseline
+    if interval_prior is None and cs.is_jra(ctx.place):
+        interval_prior = iv.JRA_INTERVAL_PRIOR
     n_tatakii = starts_since_layoff(runs, upcoming_days)
 
     return {
         "ability": profile.ability,
         "interval_fit": iv.interval_fit(profile, upcoming_days, prior=interval_prior),
         "toughness": profile.toughness - 0.5,
-        "tatakii": tatakii_bonus(n_tatakii),
+        "tatakii": tatakii_bonus(n_tatakii, tatakii_table),
         "senkou": senkou_power(runs),
         "agari": agari_sharpness(runs),
         "baba_fit": baba_fit(runs, ctx, baseline),
@@ -306,6 +360,8 @@ def horse_features(
         "place_fit": place_change_fit(runs, ctx, baseline),
         "distance_fit": distance_change_fit(runs, ctx, baseline),
         "fatigue": fatigue_penalty(profile, upcoming_days),
+        "surface_fit": surface_fit(runs, ctx, baseline),
+        "tenkai": ctx.tenkai_adv or 0.0,
     }
 
 
@@ -317,6 +373,7 @@ def horse_score(
     trainers: ConnStats | None = None,
     weights: ScoreWeights | None = None,
     interval_prior: dict[str, float] | None = None,
+    tatakii_table: dict[int, float] | None = None,
 ) -> float:
     """馬1頭の総合強さスコア = 重み・特徴量の内積。
 
@@ -324,6 +381,7 @@ def horse_score(
     """
     w = (weights or ScoreWeights()).as_dict()
     feats = horse_features(
-        runs, ctx, jockeys=jockeys, trainers=trainers, interval_prior=interval_prior
+        runs, ctx, jockeys=jockeys, trainers=trainers,
+        interval_prior=interval_prior, tatakii_table=tatakii_table,
     )
     return sum(w[f] * feats[f] for f in FEATURE_NAMES)

@@ -23,7 +23,7 @@ from . import interval as iv
 from .features import (
     FEATURE_NAMES, RaceContext, ConnStats, ScoreWeights, horse_features,
 )
-from .backtest import Race
+from .backtest import Race, race_contexts, record_result
 
 
 # ---------------------------------------------------------------------------
@@ -43,6 +43,7 @@ def build_training_rows(
     jockeys: ConnStats | None = None,
     trainers: ConnStats | None = None,
     interval_prior: dict[str, float] | None = None,
+    tatakii_table: dict[int, float] | None = None,
 ) -> list[list[_Row]]:
     """時系列順に過去走だけから特徴量を作る。レースごとの行リストを返す。"""
     history: dict[object, list[iv.RunRecord]] = {}
@@ -51,27 +52,17 @@ def build_training_rows(
     for race in sorted(races, key=lambda r: r.date):
         pos_of = {um: i + 1 for i, um in enumerate(race.result_order)}
         rows: list[_Row] = []
-        for e in race.entries:
-            past = history.get(e.horse_id, [])
-            ctx = RaceContext(
-                date=race.date, place=race.place, distance=race.distance,
-                field_size=race.field_size, jockey=e.jockey, trainer=e.trainer,
-            )
+        for e, past, ctx in race_contexts(race, history):
             feat = horse_features(
-                past, ctx, jockeys=jockeys, trainers=trainers, interval_prior=interval_prior
+                past, ctx, jockeys=jockeys, trainers=trainers,
+                interval_prior=interval_prior, tatakii_table=tatakii_table,
             )
             rows.append(_Row(feat=feat, pos=pos_of.get(e.num(), race.field_size),
                              n_hist=len(past)))
         out.append(rows)
 
         # 履歴更新(このレースの結果を追記)
-        for e in race.entries:
-            rec = iv.RunRecord(
-                date=race.date, place=race.place, distance=race.distance,
-                field_size=race.field_size, finish_pos=pos_of.get(e.num(), race.field_size),
-                jockey=e.jockey, trainer=e.trainer,
-            )
-            history.setdefault(e.horse_id, []).insert(0, rec)
+        record_result(race, history)
 
     return out
 
@@ -183,11 +174,12 @@ class LearnedScorer:
     jockeys: ConnStats | None = None
     trainers: ConnStats | None = None
     interval_prior: dict[str, float] | None = None
+    tatakii_table: dict[int, float] | None = None
 
     def __call__(self, past: list, ctx: RaceContext) -> float:
         feat = horse_features(
             past, ctx, jockeys=self.jockeys, trainers=self.trainers,
-            interval_prior=self.interval_prior,
+            interval_prior=self.interval_prior, tatakii_table=self.tatakii_table,
         )
         x = _standardize(feat, self.means, self.stds)
         return sum(self.weights[f] * x[f] for f in FEATURE_NAMES)
@@ -203,16 +195,19 @@ def train_scorer(
     jockeys: ConnStats | None = None,
     trainers: ConnStats | None = None,
     interval_prior: dict[str, float] | None = None,
+    tatakii_table: dict[int, float] | None = None,
     min_history: int = 4,
     **fit_kwargs,
 ) -> LearnedScorer:
     """レース列から LearnedScorer を学習して返す(ワンストップ)。"""
     samples = build_training_rows(
-        races, jockeys=jockeys, trainers=trainers, interval_prior=interval_prior
+        races, jockeys=jockeys, trainers=trainers,
+        interval_prior=interval_prior, tatakii_table=tatakii_table,
     )
     means, stds = compute_stats(samples, min_history=min_history)
     weights = fit_plackett_luce(samples, means, stds, min_history=min_history, **fit_kwargs)
     return LearnedScorer(
         weights=weights, means=means, stds=stds,
-        jockeys=jockeys, trainers=trainers, interval_prior=interval_prior,
+        jockeys=jockeys, trainers=trainers,
+        interval_prior=interval_prior, tatakii_table=tatakii_table,
     )
