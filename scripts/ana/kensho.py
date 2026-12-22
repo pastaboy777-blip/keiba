@@ -5,7 +5,7 @@
 
   日付の kyo は、日本時間の朝9時までは**前の日**（夜中の「今日の結果検証して」）。2場ある日は --ven が要る。
   --zu DIR[:R-R]  **発走前に作った図**のフォルダ（送ったもの）。鞍で分かれていれば何本でも（6- は6R以降）。
-                  書かなければ out/<日>_<場>/okutta.txt（送ったときに見張りが書く）から、無ければいちばん新しい j<時刻> を使う
+                  書かなければ out/<日>_<場>/okutta.txt（送ったときに見張りが書く）。送っていない鞍は、発走前に作ったいちばん新しい j<時刻>
   --torinaoshi    結果を取り直す（★ が出たとき。その日のうちに取った結果は、付けなくても最後の検証で取り直す）
   --zu-post       レースのあとに作った図のとき付ける（数字に「事後」と書く）
   --out DIR       出力先を変える（既定 out/<日>_<場>）
@@ -59,6 +59,20 @@ def J_dir(d, ven):
     return os.path.join(ROOT, 'out', '%s_%s' % (d.strftime('%Y%m%d'), J.SHORT[ven]))
 
 
+def mae(d, ven, R):
+    c = []
+    for x in glob.glob(J_dir(d, ven) + '/j[0-9]*'):
+        h, k = '%s/%dR_1start/zu.html' % (x, R), x + '/_card/card.json'
+        if not (os.path.exists(h) and os.path.exists(k)) or 'class="pbar' not in open(h, encoding='utf8').read().split('</style>', 1)[-1]:
+            continue
+        v = json.load(open(k)).get(str(R)) or {}
+        m = re.match(r'(\d+):(\d+)', v.get('start') or '')
+        t = dt.datetime.fromtimestamp(os.path.getmtime(h), J.JST)
+        if m and t < dt.datetime(d.year, d.month, d.day, int(m.group(1)), int(m.group(2)), tzinfo=J.JST):
+            c.append((t, x))
+    return max(c)[1] if c else None
+
+
 def pay(rd, R):
     p = '%s/pages/%02d.html' % (rd, R)
     if not os.path.exists(p):
@@ -109,9 +123,11 @@ def main():
         if os.path.exists(ok):
             for l in open(ok):
                 _, q, R = l.rstrip('\n').split('\t'); zu[int(R)] = q
-        else:
-            js = sorted((x for x in glob.glob(J_dir(d, ven) + '/j[0-9]*') if os.path.isdir(x)), key=os.path.getmtime)
-            zu = {R: js[-1] for R in range(1, 13)} if js else {}
+        for R in range(1, 13):               # 送っていない鞍は、発走前に作った中でいちばん新しい普通の版
+            if R not in zu:
+                q = mae(d, ven, R)
+                if q:
+                    zu[R] = q
     res, rp = fetch(d, ven, B, '--torinaoshi' in a, '--tochu' in a)
     warn, info = [], []
     if zu:
