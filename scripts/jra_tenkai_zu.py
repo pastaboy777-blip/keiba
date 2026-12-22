@@ -1143,19 +1143,37 @@ def jiten_html() -> str:
     return '<div class="knote" style="margin:4px 16px 8px">%s</div>' % H.escape(t)
 
 
+MIYASUSA_NASHI = False   # --miyasusa-nashi: 2026-12-22 の見やすさの直し4つを元に戻す
+# (1)盤面の左端の字を横書きの「内」「外」に (2)中身が空の「過去の回」を出さない (3)逃げ馬と盤面の先頭が違うとき「（②も並ぶ）」
+# (4)今日の内外が6頭未満なら「偏りなし」と言い切らず「○鞍だけなので参考」
+
+
+def narabu(rows):
+    """見出しの逃げ馬(ハナ専用モデルの1位)と、1枚目の盤面の先頭(pos1 の1位)が違うとき、盤面の先頭の馬番。同じなら None。"""
+    hn = [r for r in rows if r.get("hana") is not None]
+    k = "pos1" if any(r.get("pos1") is not None for r in rows) else "pos"
+    kn = [r for r in rows if r.get(k) is not None]
+    if MIYASUSA_NASHI or not hn or not kn:
+        return None
+    nige, top = max(hn, key=lambda r: r["hana"]), max(kn, key=lambda r: r[k])
+    return None if nige is top or nige.get(k) == top[k] else top["ub"]
+
+
 def _today_line(fc):
     td = getattr(fc, "today", None)
     if not td or td["n"] < 6:
         return ""
     fr = "前" if td["front"] >= td["front0"] + 0.15 else ("差し" if td["front"] <= td["front0"] - 0.15 else "")
     ln = (getattr(fc, "lane", None) or (None,))[0] or ""
-    sig = "・".join(x for x in ((fr + "が来ている") if fr else "", (ln + "が来ている") if ln else "") if x)
+    sukunai = not MIYASUSA_NASHI and td["lanes"] < 6   # 今日の内外は6頭未満では判定しない(ln は前の開催日のもの)
+    sig = "・".join(x for x in ((fr + "が来ている") if fr else "",
+                               (("前の開催日は%sが来ている" if sukunai else "%sが来ている") % ln) if ln else "") if x)
     # ふだんの内外(out0)は過去の鞍に4角の通過順の文字列が無いと None(競馬ブックから組んだ races.jsonl)。そのときは今日の分だけ出す
     out_txt = (("外%d%%(ふだん%d%%)" % (td["out"] * 100, td["out0"] * 100)) if td["out0"] is not None
                else ("外%d%%" % (td["out"] * 100))) if td["out"] is not None else ""
     return ('<div class="lanebias">今日ここまで%d鞍の3着内: 4角で前1/3から%d%%(ふだん%d%%)・%s%s</div>'
             % (td["races"], td["front"] * 100, td["front0"] * 100, out_txt,
-               (" → <b>%s</b>" % sig) if sig else " → 偏りなし"))
+               (" → <b>%s</b>" % sig) if sig else " → %d鞍だけなので参考" % td["races"] if sukunai else " → 偏りなし"))
 
 
 def _lap_text(est):
@@ -1578,6 +1596,8 @@ def trend_html(data_path, date, place, surface, dist, name, baba=None):
                 cp = x.get("corner_pos") or []
                 pos = "4角%d/%d%s" % (cp[-1], n, _corner_side(d, x["umaban"])) if cp else "4角-"
                 hs.append("%d着 %s%s" % (x["finish_pos"], pos, "(%d人)" % x["popularity"] if x.get("popularity") else ""))
+            if not MIYASUSA_NASHI and not any(x.get("corner_pos") or x.get("popularity") for x in top):
+                continue   # 1〜3着の4角も人気も無い回は出さない
             other = "" if (d.get("place"), d.get("surface"), d.get("distance")) == (place, surface, dist) else \
                 "%s%s%d " % (d.get("place"), d.get("surface"), d.get("distance"))
             parts.append("<span class=\"ty\"><b>%s</b> %s%s %s</span>" % (d["date"][:4], other, {"稍": "稍重", "不": "不良"}.get(d.get("baba"), d.get("baba") or ""),
@@ -1729,6 +1749,44 @@ def kb_debug(rows):
             print("  %2d: %s ← %s" % (r["ub"], t, w))
 
 
+ICHI = None   # --dump-ichi: 盤面に描いた値(向き・前後・段・札)をためる入れ物 {R: {...}}。None なら何もしない
+
+
+def ichi_board(cells, tags, k, flip, inv, nl, yon, span, pad_x) -> dict:
+    """盤面1枚ぶんの、描画に使った値。前から順。jun=前から何番目(左右の座標が同じ馬は同じ順位)、
+    f=描いた前後の位置(1=先頭側の端 0=後ろの端)、uchi_dan=内から何段目(1=いちばん内)。"""
+    fr = lambda x: (1 - (x - pad_x) / span) if flip else (x - pad_x) / span  # noqa: E731
+    cs = sorted(((r, x, (nl - lane if inv else lane + 1)) for r, x, lane in cells), key=lambda c: (-fr(c[1]), c[2]))
+    xs = [round(fr(x), 6) for _, x, _ in cs]
+    return {"men": "4kaku" if yon else "1kaku",
+            "kado": "4コーナー" if yon else first_corner_name(globals().get("_CUR_PLACE"), globals().get("_CUR_SURF"),
+                                                          globals().get("_CUR_DIST")),
+            "mae": "左" if flip else "右", "uchi": "下" if inv else "上", "dan": nl,
+            "uma": [{"ub": r["ub"], "name": r["name"], "jun": xs.index(f) + 1, "f": f, "uchi_dan": d,
+                     "fuda": tags.get(r["ub"], []), "zairyo_nashi": r.get(k) is None,
+                     "ao": r.get("gain") is not None and r["gain"] >= 0.20}
+                    for (r, _, d), f in zip(cs, xs)]}
+
+
+def ichi_race(fc, rows, rk, name, dist, surface, baba) -> dict:
+    """鞍ぶんの、図の見出し・ペース欄に出した値(--dump-ichi)。"""
+    rn = globals().get("_CUR_RNO")
+    r1, r4, _ = nk_ranks(rows)
+    hn = sorted([r for r in rows if r.get("hana") is not None], key=lambda r: -r["hana"])
+    est = getattr(fc, "est", None)
+    from jra_arekata import FUDA
+    return {"race": rn, "name": name, "dist": dist, "surface": surface, "baba": baba, "n": len(rows),
+            "pace": fc.pace, "pace_hide": rn in HIDE_PACE, "conf": getattr(fc, "conf", None),
+            "est": {k: est[k] for k in ("time", "front3", "last3")} if est else None,
+            "nige": hn[0]["ub"] if hn else None, "narabu": narabu(rows), "hana": [r["ub"] for r in hn[:3]],
+            "agari": [[u, rk[u]] for u in sorted((u for u, v in rk.items() if v <= 3), key=lambda u: rk[u])],
+            "agaru": [[u, r1[u] - r4[u]] for u in sorted([u for u in r1 if r1[u] - r4[u] > 0],
+                                                         key=lambda u: (-(r1[u] - r4[u]), r4[u]))[:5]],
+            "ana": nk_ana(rows), "arekata": [[FUDA[k][0], FUDA[k][2]] for k in (getattr(fc, "arekata", None) or [])],
+            "aka": sorted(CIRCLE.get(rn, set())), "shiro": sorted(CIRCLE2.get(rn, set())),
+            "jiten": jiten_line(globals().get("_DATA_PATH"), globals().get("_CUR_DATE"), globals().get("_CUR_PLACE"))}
+
+
 def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     """川崎の図(ユーザー指定 2026-11-13「こういう風に」「〇つけないで」)と同じ形。
     1コーナーでの隊列、右が前。小さな馬の絵(枠色・ゼッケンに馬番)の下に 丸数字＋馬名。赤い丸は付けない。
@@ -1823,6 +1881,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         inv = False
     LN = DAI_LN if DAI else NOMI_LN if NAMAE_NOMI else 76
     hh = []
+    tags = {}   # --dump-ichi 用: 馬番 → 盤面に出した札の文字
     for r, x, lane in cells:
         up = r.get("gain") is not None and r["gain"] >= 0.20
         cc = "#4fa8ff" if up else "#b9b9c4"
@@ -1876,6 +1935,8 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
                    ('<span class="knd" style="%s">条件の材料なし</span>' % NASHI_STYLE) if r.get("jnashi") else
                    ('<span class="knd" style="%s">材料なし</span>' % NASHI_STYLE) if (naka and to_mid(r))
                    else '<span class="knd">過去走なし</span>') + tag
+        if ICHI is not None:
+            tags[r["ub"]] = [H.unescape(re.sub(r"<[^>]+>", "", t)) for t in re.findall(r"<span.*?</span>", tag, re.S)]
         chev = '<span class="kc" style="color:%s">%s</span>' % (cc, "&laquo;" if flip else "&raquo;")
         # 盤面の右端に近くて札が長い馬だけ、幅の上限を付けて札を折り返す(右端からはみ出さない)。
         # 目安で外れていない馬は今までと同じ HTML(上限が効かない幅なら見た目も同じ)
@@ -1890,6 +1951,9 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
                   '<div class="kl"%s><span class="kn" style="background:%s;color:%s">%d</span>%s%s</div></div>'
                   % (x / W * 100, 10 + pad + lane * LN, mw, (chev + fig) if flip else (fig + chev), ' style="flex-wrap:wrap;row-gap:1px"' if mw else "",
                      wc[0], wc[1], r["ub"], H.escape(r["name"]), tag))
+    if ICHI is not None:
+        ICHI.setdefault(globals().get("_CUR_RNO"), {})["4kaku" if yon else "1kaku"] = ichi_board(
+            cells, tags, k, flip, inv, max(1, len(lanes)), yon, span, P)
     if not yon:
         _, fc.zone_horses = draw_zone([(r, x, l) for r, x, l in (cells if zone_cells is None else zone_cells)],
                                       fc, ellipse=True)   # 見解用に計算だけ(描かない)
@@ -1920,13 +1984,14 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     if yon and YON_NOTE:   # ユーザー 2026-11-29「前後・内外の小さい字消して」。--yon-note で前のとおり出す
         legend += ('<div class="knote">前後＝位置モデルの4角の予想。内外＝4角の併走の内外を学んだモデル(ほぼ馬番と騎手)を'
                    '4角の前後で当て直したもので、1枚目と同じ物差し(4角専用に作り込んではいない)</div>')
-    return ('<div class="kboard%s"><div class="kdir">%s</div><div class="ktrack%s%s%s" style="height:%dpx"><div class="goal"></div><div class="kin">内（ラチ側）</div><div class="kout">外</div>%s</div>%s</div>'
+    return ('<div class="kboard%s"><div class="kdir">%s</div><div class="ktrack%s%s%s" style="height:%dpx"><div class="goal"></div><div class="kin">%s</div><div class="kout">外</div>%s</div>%s</div>'
             % (" kyon" if yon else "",
                ("4コーナー(直線を向いたところ)" if yon else
                 first_corner_name(globals().get("_CUR_PLACE"), globals().get("_CUR_SURF"), globals().get("_CUR_DIST")))
                + ("　← 左が前（スタンドから見た向き）" if flip else "　右が前（スタンドから見た向き） →"), turf, " kflip" if flip else "",
                " kinv" if inv else "",
                max(1, len(lanes)) * LN + 24 + pad + (22 if DAI else 0),   # --namae-dai: 最後の段で札が折り返しても盤面に収める
+               "内（ラチ側）" if MIYASUSA_NASHI else "内",
                (nk_bands(cells, rows, flip, W, yon, max(1, len(lanes)), LN) if (NANKAN and OBI) else "") + ring + "\n".join(hh), legend))
 
 
@@ -2026,6 +2091,8 @@ def nankan_head(fc, rows, rk, baba) -> str:
     r1, r4, band = nk_ranks(rows)
     hn = sorted([r for r in rows if r.get("hana") is not None], key=lambda r: -r["hana"])
     nige = ('<span class="nkh">%s%s</span>' % (circ(hn[0]["ub"]), nm[hn[0]["ub"]])) if hn else "—"
+    if narabu(rows) is not None:
+        nige += '<small style="font-size:.8em;opacity:.75">（%sも並ぶ）</small>' % circ(narabu(rows))
     ups = sorted([u for u in r1 if r1[u] - r4[u] > 0], key=lambda u: (-(r1[u] - r4[u]), r4[u]))[:5]
     up = "".join('<span class="nkh">%s%s <b>+%d</b></span>' % (circ(u), nm[u], r1[u] - r4[u]) for u in ups) or "—"
     top = sorted((u for u, v in rk.items() if v <= 3), key=lambda u: rk[u])
@@ -2600,9 +2667,13 @@ CSS_TATE = """.race.yon2{width:1000px}.kpair{flex-direction:column;gap:18px}
 CSS_KINV = ".ktrack.kinv{border-top:none;border-bottom:3px solid #ddd}.ktrack.kinv .kin{top:auto;bottom:2px}.ktrack.kinv .kout{bottom:auto;top:2px}\n"
 
 
+CSS_MIYASUI = ".kin,.kout{writing-mode:horizontal-tb;font-size:15px;line-height:17px;letter-spacing:0;right:100%;width:16px;text-align:center}\n"
+
+
 def _css_extra() -> str:
     nk = CSS_NANKAN if NANKAN else ""   # --nankan のときだけ末尾に足す
     nk += (CSS_DAI if DAI else "") + (CSS_TATE if TATE else "") + (CSS_NOMI if NAMAE_NOMI else "")   # --namae-dai / --tate のときだけ、さらに末尾に足す
+    nk += "" if MIYASUSA_NASHI else CSS_MIYASUI
     if UCHI_UE:
         return CSS_EXTRA + nk
     i = CSS_EXTRA.index(".race.yon2{")   # 507db35 で入れた位置(.kin,.kout の次の行)に差し込む
@@ -2744,8 +2815,16 @@ def main() -> None:
     ap.add_argument("--no-kouho", action="store_true", help="候補の札(終い候補/押上候補)を出さない")
     ap.add_argument("--no-kb", action="store_true", help="厩舎の話の札(良◎/道悪○/道悪×/ハナ/控え)を出さない")
     ap.add_argument("--dump-kouho", help="丸の候補(位置・終い/押上・ハナ・厩舎の話の札)を鞍ごとに JSON で書き出す")
+    ap.add_argument("--dump-ichi", help="盤面に描いた値(向き・前から何番目・内から何段目・札・ペースなど)を鞍ごとに JSON で書き出す。"
+                    "HTML は変わらない(scripts/jra_dasu.py の読み下しに使う)")
     ap.add_argument("--kb-debug", action="store_true", help="厩舎の話の札を、鞍ごとに「馬番: 札 ← 拾った語」で出す")
+    ap.add_argument("--miyasusa-nashi", action="store_true",
+                    help="2026-12-22 の見やすさの直し(盤面の端の内・外の字／空の過去の回／逃げ馬の「も並ぶ」／少ない鞍の「参考」)を元に戻す")
     a = ap.parse_args()
+    global MIYASUSA_NASHI
+    MIYASUSA_NASHI = a.miyasusa_nashi
+    global ICHI
+    ICHI = {} if a.dump_ichi else None
     global KB_PATH, KB_OFF, KB_DEBUG
     KB_PATH, KB_OFF, KB_DEBUG = a.kb, a.no_kb, a.kb_debug
     global KOUHO_OFF
@@ -2833,6 +2912,11 @@ def main() -> None:
         import json
         Path(a.dump_kouho).parent.mkdir(parents=True, exist_ok=True)
         Path(a.dump_kouho).write_text(json.dumps(kouho, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    if a.dump_ichi:
+        import json
+        Path(a.dump_ichi).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.dump_ichi).write_text(json.dumps({"date": a.date, "place": place, "races": ICHI}, ensure_ascii=False, indent=1)
+                                     + "\n", encoding="utf-8")
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(page(a.date, place, rno.rstrip("R"), body, learned=bool(a.pace_data)), encoding="utf-8")
     print("→", a.out)
@@ -2946,7 +3030,10 @@ def one_race(a, ap):
     fc.trend = (trend_html(a.pace_data, a.date or (ME_RACE or {}).get("date"), place, surface, dist, name, baba)
                 if (SHOW_TREND and STYLE == "kawa" and a.pace_data) else "")
     fc._rows, fc._baba, fc._rno = rows, baba, rno
-    return render_race(rno, name, dist, surface, baba, len(rows), fc, rows, rk), place, rno, fc
+    body = render_race(rno, name, dist, surface, baba, len(rows), fc, rows, rk)
+    if ICHI is not None:   # --dump-ichi: 描いたあとの値を控える
+        ICHI.setdefault(globals()["_CUR_RNO"], {}).update(ichi_race(fc, rows, rk, name, dist, surface, baba))
+    return body, place, rno, fc
 
 
 
