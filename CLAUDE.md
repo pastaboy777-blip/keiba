@@ -69,6 +69,7 @@
 - デイリー運用の手順・レースID形式・ツール一覧 … `notes/live/handoff_daily.md`
 - カード文言のトーン（購入者向け）… 同ファイル §10・§11
 - 分析ツールは `scripts/ana/` 配下
+- 既定ブランチには中央競馬の仕組みだけを置いてある。南関のツール（`scripts/ana/`）とノートは `claude/nankan-keiba-yosoku-6-3cprjz` にある
 
 ## git
 
