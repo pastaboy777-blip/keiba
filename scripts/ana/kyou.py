@@ -1,0 +1,677 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""開催日の仕事を1本で回す。取得 → 図 → 自己点検 → 読みどころ／結果 → 検証 → 馬場感の画像。
+
+  python3 kyou.py zu    [--R 1-5]   図を作る（場・日・レースID・馬場・新馬戦は自分で判定）
+  python3 kyou.py kekka             終わった鞍ぜんぶを取って検証（途中でも最後でも同じ）
+  python3 kyou.py rule 78 [79 ...]  notes/rules.md の項を出す
+  python3 kyou.py cookie < 値       競馬ブックの cookie を入れて、読めるか確かめる（値は表示しない）
+  python3 kyou.py onaji             tenkai_zu.py を直したとき、直す前（HEAD）と図が同じか
+
+共通の口
+  --date 20261222 --ven 浦和   省くと自動。zu は「いま以降でいちばん近い南関開催」、
+                               kekka は「いちばん新しい南関開催」
+  --dir <dir>                  既定 ~/kawa/day/<日付>_<場>/
+zu の口
+  --saved     出馬表を取り直さない（保存ずみのカードで引き直すだけ。通信なし）
+  --card X    このカードを使う     --baba 重   馬場を手で決める     --no-cyokyo  調教を取らない
+  --yoke      札が次の段の馬に隠れないよう段の間隔だけ広げる（既定オフ。形はユーザーが決める）
+
+出るもの（<dir>/）
+  zu/r<R>.png  上＝最初のコーナー・下＝直線（いつもの形）   zu/n<R>.png  同じ並びの馬名だけ
+  zu/p<R>.png  直線・馬名だけ                              yomi.md      読みどころと点検の結果
+  kekka.md / baba.png  検証の表と馬場感の画像              check.json   点検（ng が空でなければ送らない）
+
+★ 図の数字は**出した図のHTMLから**読む。同じ値を別の式で組み直さない（ルール106）。
+★ 過去の開催とは並べない（CLAUDE.md の最優先ルール）。`--build` は呼ばない。
+"""
+import sys, os, re, json, glob, subprocess, time, statistics as st, html as H, tempfile, shutil
+from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+JST = timezone(timedelta(hours=9))
+VEN = {'18': '浦和', '19': '船橋', '20': '大井', '21': '川崎'}
+MARU = '⓪①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱'
+A1 = ['--pos-nama', '--no-pct', '--obi', '--obi-noname', '--nige', '--anatag', '--pos-mazeru']
+B1 = ['--pos-nama', '--no-pct', '--obi', '--obi-noname', '--age', '--anatag', '--pos-mazeru', '--chokusen']
+P1 = ['--pos-nama', '--plain', '--pos-mazeru', '--chokusen']
+Q1 = ['--pos-nama', '--plain', '--pos-mazeru']
+WAYS = {'a': A1, 'b': B1, 'p': P1, 'q': Q1}
+
+# 図の向き。ユーザーに確かめた・公式の図で確かめたものだけ（ルール39・60・74・130・154）。
+# tenkai_zu.py とは**別に**持つ。コード側が動いたら点検で食い違いとして出る。
+#   (1枚目の前, 1枚目のラチ, 直線の前)   直線のラチは全部「上」
+MUKI = {}
+for v, ds, m in (('川崎', (900, 2000, 2100), '左下右'), ('川崎', (1400, 1500, 1600), '右上右'),
+                 ('浦和', (800, 2000), '左下右'), ('浦和', (1300, 1400, 1500), '右上右'),
+                 ('船橋', (1000, 1200), '左下右'), ('船橋', (1500, 1600, 1700, 1800), '右上右'),
+                 ('大井', (1200, 1400), '右下左'), ('大井', (1600, 2000), '左上左'), ('大井', (1650,), '右上右')):
+    for d in ds:
+        MUKI[(v, d)] = m
+
+
+def now():
+    return datetime.now(JST)
+
+
+def die(s):
+    print('★ 止めました:', s); sys.exit(1)
+
+
+def mb(u):
+    return MARU[u] if 0 < u < len(MARU) else '(%d)' % u
+
+
+def pct(a, b):
+    return '%.1f%%(%d中%d)' % (100 * a / b, b, a) if b else '−'
+
+
+def opt(a, k, d=None):
+    return a[a.index(k) + 1] if k in a else d
+
+
+def py(*args, **kw):
+    return subprocess.run([sys.executable] + [str(x) for x in args], cwd=kw.get('cwd', HERE),
+                          capture_output=True, text=True)
+
+
+# ───────── 開催を見つける ─────────
+def kaisai(ymd):
+    """その日の南関開催 {場: base16}。IDは推測せず一覧から拾う（ルール185）。"""
+    import syutuba
+    h = syutuba.get(syutuba.CARD + ymd + '0000000000')
+    return {VEN[i[8:10]]: i for i in re.findall(r'RACEID/(%s\d{8})\d\d' % ymd, h) if i[8:10] in VEN}
+
+
+def pick(a, back):
+    """(日付, 場, base16)。back=True なら終わった側、False ならこれから走る側を探す。"""
+    want, ymd = opt(a, '--ven'), opt(a, '--date')
+    t = now()
+    if ymd:
+        days = [ymd]
+    elif back:
+        days = [(t - timedelta(d)).strftime('%Y%m%d') for d in range(0 if t.hour >= 12 else 1, 9)]
+    else:   # 21時を過ぎたらその日は終わり。0時台の「明日の準備」は日付の上では今日になる
+        days = [(t + timedelta(d)).strftime('%Y%m%d') for d in range(1 if t.hour >= 21 else 0, 9)]
+    import syutuba
+    for d in days:
+        try:
+            k = kaisai(d)
+        except syutuba.Blocked as e:
+            die('楽天が読めません（%s）。保存ずみのカードで引くなら --saved --date %s --ven <場>' % (e, d))
+        if want:
+            k = {v: b for v, b in k.items() if v == want}
+        if not back and not ymd and d == t.strftime('%Y%m%d') and t.hour >= 16:
+            k = {v: b for v, b in k.items() if not owatta(d, b)}
+        if len(k) > 1:
+            die('%s は南関が2場あります: %s。--ven で選んでください' % (d, '・'.join(k)))
+        if k:
+            return (d,) + next(iter(k.items()))
+    die('南関の開催が見つかりません（%s〜%s）' % (days[0], days[-1]))
+
+
+def owatta(ymd, base):
+    """最終レースの発走を過ぎたか。読めなければ「まだ」とみなす。"""
+    import syutuba
+    for R in (12, 11, 10):
+        try:
+            v = syutuba.one(base, R)
+        except syutuba.Blocked:
+            v = None
+        if v and v.get('start'):
+            s = start_at(ymd, v['start']); return bool(s and s < now())
+    return False
+
+
+def daydir(a, ymd, ven):
+    d = os.path.expanduser(opt(a, '--dir') or '~/kawa/day/%s_%s' % (ymd, ven))
+    os.makedirs(d + '/zu', exist_ok=True); os.makedirs(d + '/res', exist_ok=True)
+    return d
+
+
+def load(p, d=None):
+    return json.load(open(p)) if os.path.exists(p) else d
+
+
+def save(p, v):
+    json.dump(v, open(p, 'w'), ensure_ascii=False, indent=1)
+
+
+def start_at(ymd, hm):
+    try:
+        return datetime.strptime(ymd + hm, '%Y%m%d%H:%M').replace(tzinfo=JST)
+    except ValueError:
+        return None
+
+
+# ───────── 結果 ─────────
+def res_ok(d):
+    """通過順・人気・上がり・払戻がそろっているか。早く引くと人気や通過順だけ空のことがある。"""
+    if not d:
+        return ['未掲載']
+    run = [h for h in d['horses'].values() if h.get('chaku')]
+    ng = []
+    if not run: ng.append('着順')
+    if not d.get('corner'): ng.append('通過順')
+    if any(not h.get('nin') for h in run): ng.append('人気')
+    if any(not h.get('agari') for h in run): ng.append('上がり')
+    if not (d.get('pay') or {}).get('三連単'): ng.append('払戻')
+    return ng
+
+
+def get_res(D, base, R):
+    p = '%s/res/r%02d.json' % (D, R)
+    if not res_ok(load(p)):
+        return []
+    r = py('kekka.py', '%s%02d' % (base, R), '--json', p + '.new')
+    if os.path.exists(p + '.new'):
+        os.replace(p + '.new', p)
+    elif r.returncode == 1:
+        return ['楽天が読めない']
+    return res_ok(load(p))
+
+
+def baba_now(D, base, ymd, card):
+    """終わった鞍のうちいちばん新しい馬場。無ければ None（未発表なら付けない ── ルール27）。"""
+    fin = [int(R) for R, v in card.items()
+           if start_at(ymd, v['start']) and start_at(ymd, v['start']) + timedelta(minutes=12) < now()]
+    for R in sorted(fin, reverse=True)[:4]:
+        get_res(D, base, R)
+        d = load('%s/res/r%02d.json' % (D, R))
+        if d and d.get('baba'):
+            return d['baba'], R
+    return None, None
+
+
+# ───────── 図を読む ─────────
+def txt(s):
+    return H.unescape(re.sub(r'<[^>]+>', '', s)).strip()
+
+
+def zu_read(p):
+    """出した図から 並び・向き・札 を読む。left が3px以内は「同じ位置」。"""
+    h = re.sub(r'data:image/png;base64,[A-Za-z0-9+/=]+', '', open(p, encoding='utf-8').read())
+    h = h[h.index('</style>'):]
+    kd = re.search(r'class="kd">(.*?)</div>', h)
+    sub = re.search(r'class="sub">(.*?)</div>', h)
+    muki = txt((kd or sub).group(1)) if (kd or sub) else ''
+    hs = []
+    for m in re.finditer(r'<div class="horse" style="left:([\d.-]+)px;top:([\d.-]+)px">(<div class="fig">.*?</div><div class="lab">.*?</div>.*?)</div>', h, re.S):
+        g = m.group(3)
+        hs.append({'ub': int(re.search(r'class="n"[^>]*>(\d+)', g).group(1)),
+                   'name': txt(re.search(r'class="nm"[^>]*>(.*?)</span>', g).group(1)),
+                   'x': float(m.group(1)), 'y': float(m.group(2)),
+                   'fuda': [txt(x) for x in re.findall(r'<span class="(?!n"|nm")[^"]*">(.*?)</span>', g)]})
+    left = '左が前' in muki
+    hs.sort(key=lambda z: z['x'] if left else -z['x'])
+    grp = []
+    for z in hs:
+        if grp and abs(grp[-1][0]['x'] - z['x']) <= 3:
+            grp[-1].append(z)
+        else:
+            grp.append([z])
+    hdl = {k: txt(v) for k, v in re.findall(r'class="nmx (\w+)">(.*?)</span>', h)}
+    pace = re.search(r'class="pace p-(\w)"', h)
+    return {'mae': '左' if left else '右' if '右が前' in muki else '?',
+            'rachi': '下' if 'class="rachi d"' in h else '上' if 'class="rachi"' in h else '?',
+            'hs': hs, 'grp': grp, 'hdl': hdl, 'pace': pace.group(1).upper() if pace else '?',
+            'head': txt(re.search(r'class="kicker">(.*?)</div>', h).group(1))}
+
+
+def narabi(z, n=99):
+    out, c = [], 0
+    for g in z['grp']:
+        if c >= n: break
+        out.append('/'.join(mb(x['ub']) for x in g)); c += len(g)
+    return ' '.join('[%s]' % s if '/' in s else s for s in out)
+
+
+# ───────── 図を作る ─────────
+def rng(a):
+    v = opt(a, '--R')
+    if not v: return list(range(1, 13))
+    out = []
+    for s in v.split(','):
+        lo, _, hi = s.partition('-'); out += range(int(lo), int(hi or lo) + 1)
+    return out
+
+
+def cookie_kbn(ymd, card):
+    """競馬ブックの頭10桁。日程から候補を拾い、**1頭目の馬名がカードと合うもの**だけ採る（ルール48・141）。"""
+    import cyokyo
+    conf = os.path.join(HERE, 'kb.conf')
+    if not os.path.exists(conf): return None, 'cookie なし'
+    r = subprocess.run(['curl', '-sS', '--max-time', '40', '-K', conf,
+                        'https://p.keibabook.co.jp/chihou/nittei/' + ymd], capture_output=True)
+    heads = sorted({x[:10] for x in re.findall(r'/chihou/[a-z_]+/(\d{16})', r.stdout.decode('utf-8', 'replace'))
+                    if x.endswith(ymd[4:])})
+    if not heads: return None, '日程が読めない'
+    R = min(card, key=int); names = {h['name'] for h in card[R]['horses']}
+    dead = 0
+    for hd in heads:
+        g = cyokyo.get('%s%02d%s' % (hd, int(R), ymd[4:]))
+        dead += len(g.encode()) < 30000
+        if len(names & {z['name'] for z in cyokyo.parse(g)}) >= max(2, len(names) // 2):
+            return hd, None
+    return None, 'cookie が切れています（ログイン前のページが返る）' if dead == len(heads) else 'この日の調教がまだ無い'
+
+
+def zu(a):
+    t0 = time.time(); Rs = rng(a); memo = []
+    if '--saved' in a and '--date' not in a:
+        ds = sorted(glob.glob(os.path.expanduser('~/kawa/day/*/state.json')), key=os.path.getmtime)
+        if not ds: die('保存ずみのカードがありません')
+        s = load(ds[-1]); a = a + ['--date', s['ymd'], '--ven', s['ven'], '--dir', os.path.dirname(ds[-1])]
+    off = '--saved' in a or '--card' in a
+    if off:
+        ymd, ven = opt(a, '--date'), opt(a, '--ven')
+        if not (ymd and ven): die('--card には --date と --ven が要ります')
+        base = None
+    else:
+        ymd, ven, base = pick(a, False)
+    D = daydir(a, ymd, ven); S = load(D + '/state.json', {})
+    base = base or S.get('base')
+    old = load(D + '/card.json', {})
+    if '--saved' in a:
+        card = old
+    elif '--card' in a:
+        card = load(os.path.expanduser(opt(a, '--card')))
+    else:
+        r = py('syutuba.py', base, D + '/card_new.json', '--R', '%d-%d' % (min(Rs), max(Rs)))
+        card = load(D + '/card_new.json', {})
+        if r.returncode or not card: die('出馬表が取れません\n' + r.stdout[-400:] + r.stderr[-400:])
+    card = {R: v for R, v in card.items() if int(R) in Rs}
+    if not off:
+        done = [R for R, v in card.items() if start_at(ymd, v['start']) and start_at(ymd, v['start']) < now()
+                and (not opt(a, '--R') or os.path.exists('%s/zu/b%s.html' % (D, R)))]
+        card = {R: v for R, v in card.items() if R not in done}
+        if done: memo.append('発走ずみの%sは出した図のまま残した' % '・'.join(R + 'R' for R in done))
+        if not card: die('描く鞍がありません（%s は発走ずみ）' % '・'.join(R + 'R' for R in done))
+    if not card: die('%s のカードがありません' % opt(a, '--R'))
+    for R, v in card.items():
+        gone = {h['ub'] for h in old.get(R, {}).get('horses', [])} - {h['ub'] for h in v['horses']}
+        if gone: memo.append('%sR 取消 %s' % (R, ''.join(map(mb, sorted(gone)))))
+    old.update(card); save(D + '/card.json', old)
+    baba, bR = opt(a, '--baba'), None
+    if not baba and base and not off: baba, bR = baba_now(D, base, ymd, old)
+    if not baba and off: baba = S.get('baba')
+    S.update(ymd=ymd, ven=ven, base=base, baba=baba, card_at=S.get('card_at') if off else now().strftime('%m/%d %H:%M'))
+    save(D + '/state.json', S)
+
+    shin = [R for R, v in card.items() if not any(h['past'] for h in v['horses'])]
+    todo = [R for R in card if R not in shin]
+    dt = datetime.strptime(ymd, '%Y%m%d')
+    com = ['--ven', ven, '--date', dt.strftime('%Y.%m.%d ') + dt.strftime('%a').upper()] + (['--baba', baba] if baba else [])
+    save(D + '/zu/card_draw.json', card)
+
+    def draw(j):
+        k, R = j
+        r = py('tenkai_zu.py', D + '/zu/card_draw.json', '%s/zu/%s%s.html' % (D, k, R), '--R', R, *com, *WAYS[k])
+        return None if r.returncode == 0 else '%sR %s: %s' % (R, k, r.stderr.strip()[-200:])
+    jobs = [(k, R) for R in todo for k in WAYS]
+    for k, R in jobs:
+        for e in ('html', 'png'):
+            if os.path.exists('%s/zu/%s%s.%s' % (D, k, R, e)): os.remove('%s/zu/%s%s.%s' % (D, k, R, e))
+    ex = ThreadPoolExecutor(os.cpu_count() or 2)
+    fcy = None if off or '--no-cyokyo' in a else ex.submit(cyo, D, ymd, old, Rs)
+    ng = [x for x in ex.map(draw, jobs) if x]
+    sj = [{'html': '%s/zu/%s%s.html' % (D, k, R), 'png': '%s/zu/%s%s.png' % (D, k, R), 'yoke': '--yoke' in a}
+          for k, R in jobs if os.path.exists('%s/zu/%s%s.html' % (D, k, R))]
+    save(D + '/zu/jobs.json', sj)
+    r = subprocess.run(['node', HERE + '/kyou_shot.js', D + '/zu/jobs.json'], capture_output=True, text=True)
+    if r.returncode: die('画像化に失敗: ' + r.stderr[-300:])
+    kak = {os.path.basename(x['png'])[:-4]: x['kakure'] for x in json.loads(r.stdout)}
+    list(ex.map(lambda R: (tate(D, R, 'a', 'b', 'r'), tate(D, R, 'q', 'p', 'n')), todo))
+    n2, warn = tenken(D, card, todo, ven, baba, kak)
+    ng += n2
+    save(D + '/check.json', {'at': now().isoformat(), 'R': todo, 'ng': ng, 'warn': warn})
+    md = yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, fcy.result() if fcy else None)
+    open(D + '/yomi.md', 'w').write(md)
+    print(md)
+    print('\n送る画像: ' + ' '.join('%s/zu/r%s.png' % (D, R) for R in todo))
+    print('馬名だけ: 同じ所の n<R>.png（2枚組）／p<R>.png（直線だけ）   所要 %.0f秒' % (time.time() - t0))
+    if ng: sys.exit(3)
+
+
+def tate(D, R, up, dn, out):
+    from PIL import Image
+    ims = [Image.open('%s/zu/%s%s.png' % (D, k, R)).convert('RGB') for k in (up, dn)]
+    w = max(i.width for i in ims); o = Image.new('RGB', (w, sum(i.height for i in ims)), (12, 12, 14)); y = 0
+    for i in ims: o.paste(i, (0, y)); y += i.height
+    o.save('%s/zu/%s%s.png' % (D, out, R))
+
+
+def cyo(D, ymd, card, Rs):
+    hd, why = cookie_kbn(ymd, card)
+    if not hd: return why
+    p = D + '/cyokyo_new.json'
+    py('cyokyo.py', hd, ymd[4:], *[R for R in Rs if str(R) in card], '--json', p)
+    new = {R: v for R, v in (load(p) or {}).items() if v}
+    c = load(D + '/cyokyo.json', {}); c.update(new); save(D + '/cyokyo.json', c)
+    return new or 'この鞍の調教が空'
+
+
+def tenken(D, card, todo, ven, baba, kak):
+    """送る前の自己点検。ng は送ってはいけないもの、warn は添えて言うもの。"""
+    from PIL import Image
+    ng, warn = [], []
+    for R in todo:
+        v = card[R]; want = {h['ub']: h['name'] for h in v['horses']}
+        nin = {h['ub']: h.get('nin') for h in v['horses']}
+        m = MUKI.get((ven, v['dist']))
+        if not m: warn.append('%sR %s%dm は向きをまだ確かめていない ── ユーザーに聞く' % (R, ven, v['dist']))
+        for k in WAYS:
+            p = '%s/zu/%s%s' % (D, k, R)
+            if not os.path.exists(p + '.png'): ng.append('%sR %s が無い' % (R, k)); continue
+            z = zu_read(p + '.html'); got = {x['ub']: x['name'] for x in z['hs']}
+            if got != want: ng.append('%sR %s 馬がカードと違う: %s' % (R, k, sorted(set(got.items()) ^ set(want.items()))))
+            if m:
+                w = (m[2], '上') if k in 'bp' else (m[0], m[1])
+                if (z['mae'], z['rachi']) != w: ng.append('%sR %s 向き: 図は%sが前・ラチ%s／正しくは%sが前・ラチ%s' % (R, k, z['mae'], z['rachi'], *w))
+            if baba and baba not in z['head']: ng.append('%sR %s 馬場「%s」が見出しに無い' % (R, k, baba))
+            if ven not in z['head']: ng.append('%sR %s 場が違う: %s' % (R, k, z['head']))
+            if k in 'ab':
+                for x in z['hs']:
+                    if any('穴' in f for f in x['fuda']) and not (nin[x['ub']] or 0) >= 6:
+                        ng.append('%sR 穴の札が条件外 %s %s人気' % (R, mb(x['ub']), nin[x['ub']]))
+            if kak.get(k + R): warn.append('%sR %s 札が隠れている %s' % (R, {'a': '上', 'b': '下'}.get(k, '馬名だけ'), '・'.join(kak[k + R])))
+        w = Image.open('%s/zu/r%s.png' % (D, R)).width
+        if w != 2136: ng.append('%sR 画像の幅が %d（2136のはず）' % (R, w))
+    return ng, warn
+
+
+def pos1(card, R, ven):
+    """1枚目の pos（数字）。先頭圏の頭数にだけ使う。並びは図から読む。"""
+    import tenkai_zu as TZ
+    TZ.POS_NAMA = TZ.POS_MAZERU = True
+    return sorted(r['pos'] for r in (TZ.row_of(h, card[R]['dist'], {}, ven) for h in card[R]['horses'])
+                  if r.get('pos') is not None)
+
+
+def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
+    o = ['# %s/%s %s　馬場 %s　カード %s' % (ymd[4:6], ymd[6:], ven,
+         ('「%s」' % S['baba'] + ('（%dRの結果）' % bR if bR else '')) if S.get('baba') else '未発表', S.get('card_at') or '保存ぶん'), '']
+    if ng: o += ['## ★★ 送らない。先に直す', ''] + ['- ' + x for x in ng] + ['']
+    o += ['| R | 発走 | 距離 | 1枚目（前から） | 直線（前から） | 穴の札 | 気をつける |', '|---|---|---|---|---|---|---|']
+    for R in todo:
+        v = card[R]; nin = {h['ub']: h.get('nin') for h in v['horses']}
+        z1, z2 = zu_read('%s/zu/a%s.html' % (D, R)), zu_read('%s/zu/b%s.html' % (D, R))
+        f = lambda u: mb(u) + ('%s人' % nin[u] if nin.get(u) else '')
+        ana = [x['ub'] for x in z2['hs'] if any('穴' in s for s in x['fuda'])]
+        p = pos1(card, R, ven); n0 = sum(x < .2 for x in p); ki = []
+        if len(z1['grp'][0]) > 1: ki.append('1枚目の先頭は%sが同じ位置' % '・'.join(mb(x['ub']) for x in z1['grp'][0]))
+        if len(z2['grp'][0]) > 1: ki.append('直線の先頭は%sが同じ位置' % '・'.join(mb(x['ub']) for x in z2['grp'][0]))
+        if n0 == 0: ki.append('先頭圏0頭')
+        elif n0 >= 5: ki.append('先頭圏%d頭' % n0)
+        kp = [h['ub'] for h in v['horses'] if not h['past']]
+        if kp: ki.append('過去走なし%s＝中央に仮置き' % ''.join(map(mb, kp)))
+        if (ven, v['dist']) == ('川崎', 2000): ki.append('ルール41の距離')
+        t2 = [x['ub'] for x in z2['hs'][:2]]
+        o.append('| %s | %s | %d | %s | **%s** → %s | %s | %s |' % (R, v['start'], v['dist'], narabi(z1, 4),
+                 '・'.join(map(f, t2)), narabi({'grp': [[x] for x in z2['hs'][2:]]}, 3), ' '.join(map(f, ana)) or '−', '、'.join(ki) or '−'))
+    if shin: o += ['', '新馬戦（全頭が過去走0本）なので図なし: ' + '・'.join(R + 'R' for R in shin)]
+    if memo: o += ['', '変わったこと: ' + '／'.join(memo)]
+    if not any(h.get('nin') for v in card.values() for h in v['horses']): o += ['', 'オッズがまだ無いので穴の札は出ない（当日に取り直すと出る）。']
+    if isinstance(cy, str): o += ['', '調教: ' + cy]
+    elif cy: o += ['', '調教: %d頭ぶん保存（cyokyo.json）。↗ ' % sum(map(len, cy.values())) +
+                   ' '.join('%sR%s' % (R, ''.join(mb(int(u)) for u, z in v.items() if z['ya'] == '↗')) for R, v in cy.items() if any(z['ya'] == '↗' for z in v.values()))]
+    if warn: o += ['', '点検で気づいたこと'] + ['- ' + x for x in warn]
+    return '\n'.join(o)
+
+
+# ───────── 検証 ─────────
+def soui(seq):
+    n = sum(map(len, seq)); o, k = {}, 1       # 括弧＝同位（ルール170）
+    for g in seq:
+        for u in g: o[u] = (k, (k - 1) / (n - 1) if n > 1 else 0.0)
+        k += len(g)
+    return o
+
+
+def pace(d):
+    """(前, 後, 差, H/M/S)。後3F−前3F。800mだけ半分割りで閾値も別（ルール87・116・126）。"""
+    L = d.get('lap') or []
+    if len(L) < 4: return None
+    if len(L) == 4: f, b, hi, lo = sum(L[:2]), sum(L[2:]), 2.5, 1.5
+    else: f, b, hi, lo = sum(L[1:4] if L[0] < 8 else L[:3]), sum(L[-3:]), 1.5, -.5
+    s = round(b - f, 1)
+    return round(f, 1), round(b, 1), s, 'H' if s >= hi else 'S' if s <= lo else 'M'
+
+
+def rows(res):
+    """1頭1行。すべての表はここからだけ作る。"""
+    out = []
+    for R, d in sorted(res.items()):
+        a, b = soui(d['corner'][0]['seq']), soui(d['corner'][-1]['seq'])
+        run = {int(u): h for u, h in d['horses'].items() if h.get('chaku')}
+        ag = sorted({h['agari'] for h in run.values() if h.get('agari')})   # 同着は詰めて数える（1位が2頭なら次は2位）
+        mn = min((h['t'] - h['agari'] for h in run.values() if h.get('t') and h.get('agari')), default=None)
+        for u, h in run.items():
+            out.append({'R': R, 'ub': u, 'name': h['name'], 'chaku': h['chaku'], 'nin': h.get('nin'), 'waku': h.get('waku'),
+                        'dw': h.get('dw'), 'agari': h.get('agari'), 'tsuka': h.get('tsuka'), 'in3': h['chaku'] <= 3,
+                        'c1': a.get(u, (None, None))[1], 'b4': b.get(u, (None, None))[0], 'c4': b.get(u, (None, None))[1],
+                        'ar': ag.index(h['agari']) + 1 if h.get('agari') else 99,
+                        'nk': round(h['t'] - h['agari'] - mn, 2) if mn is not None and h.get('t') and h.get('agari') else None})
+    return out
+
+
+def kekka(a):
+    ymd = opt(a, '--date'); ven = opt(a, '--ven')
+    if '--saved' in a:
+        if not (ymd and ven): die('--saved には --date と --ven が要ります')
+        base = None
+    else:
+        ymd, ven, base = pick(a, True)
+    D = daydir(a, ymd, ven); S = load(D + '/state.json', {}); card = load(D + '/card.json', {})
+    mada = {}
+    for R in range(1, 13):
+        p = '%s/res/r%02d.json' % (D, R)
+        s = start_at(ymd, card[str(R)]['start']) if str(R) in card else None
+        if base and not (s and s + timedelta(minutes=8) > now()):
+            x = get_res(D, base, R)
+        else:
+            x = res_ok(load(p))
+        if x: mada[R] = x
+        if x == ['楽天が読めない']: break
+    res = {R: load('%s/res/r%02d.json' % (D, R)) for R in range(1, 13) if os.path.exists('%s/res/r%02d.json' % (D, R))}
+    res = {R: d for R, d in res.items() if d.get('corner') and any(h.get('chaku') for h in d['horses'].values())}
+    if not res: die('読める結果がまだありません: ' + ' '.join('%dR%s' % (R, '/'.join(x)) for R, x in mada.items()))
+    Z = {R: (zu_read('%s/zu/a%d.html' % (D, R)), zu_read('%s/zu/b%d.html' % (D, R))) for R in res if os.path.exists('%s/zu/b%d.html' % (D, R))}
+    M = matome(res, Z, load(D + '/cyokyo.json'))
+    bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
+    md = hyo(M, res, Z, ymd, ven, bb, mada)
+    open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
+    print(md)
+    baba_png(D, M, ymd, ven, bb, len(res))
+    print('\n馬場感の画像: %s/baba.png' % D)
+
+
+def wari(rs, key, bands):
+    return [(nm, sum(r['in3'] for r in rs if key(r) is not None and lo <= key(r) < hi),
+             sum(1 for r in rs if key(r) is not None and lo <= key(r) < hi)) for nm, lo, hi in bands]
+
+
+GO = [('0.0-0.2', 0, .2), ('0.2-0.4', .2, .4), ('0.4-0.6', .4, .6), ('0.6-0.8', .6, .8), ('0.8-1.0', .8, 1.01)]
+
+
+def matome(res, Z, CY):
+    rs = rows(res); M = {'n': len(rs), 'in3': sum(r['in3'] for r in rs), 'sum': {R: 0 for R in res}}
+    # 割り切れる境目（0.6など）が浮動小数でこぼれないよう丸めて比べる
+    q = lambda k: (lambda r: None if r[k] is None else round(r[k], 6))
+    M['c4'], M['c1'] = wari(rs, q('c4'), GO), wari(rs, q('c1'), GO)
+    M['nk'] = wari(rs, q('nk'), [('0-0.5秒', 0, .5), ('0.5-1.0', .5, 1), ('1.0-1.5', 1, 1.5), ('1.5-2.5', 1.5, 2.5), ('2.5以上', 2.5, 99)])
+    M['waku'] = wari(rs, q('waku'), [('1-2枠', 1, 3), ('3-4枠', 3, 5), ('5-6枠', 5, 7), ('7-8枠', 7, 9)])
+    M['dw'] = wari(rs, lambda r: int(r['dw']) if r['dw'] not in (None, '') else None, [('−6以下', -99, -5), ('−5〜−1', -5, 0), ('±0', 0, 1), ('+1〜+5', 1, 6), ('+6以上', 6, 99)])
+    g = lambda c: [sum(r['in3'] for r in c), len(c)]
+    f = lambda r: r['c4'] is not None and r['c4'] <= .2 + 1e-9
+    M['cell'] = {'前×上がり3位内': g([r for r in rs if f(r) and r['ar'] <= 3]), '前×4位以下': g([r for r in rs if f(r) and r['ar'] > 3]),
+                 '前以外×上がり3位内': g([r for r in rs if not f(r) and r['ar'] <= 3]), '前以外×4位以下': g([r for r in rs if not f(r) and r['ar'] > 3])}
+    mv = [r for r in rs if r['c1'] is not None and r['c4'] is not None]
+    M['michi'] = {'上げた': g([r for r in mv if r['c1'] - r['c4'] > 1e-9]), '変わらず': g([r for r in mv if abs(r['c1'] - r['c4']) <= 1e-9]),
+                  '下げた': g([r for r in mv if r['c1'] - r['c4'] < -1e-9])}
+    M['fav'] = {'勝': sum(r['chaku'] == 1 for r in rs if r['nin'] == 1), '3内': sum(r['in3'] for r in rs if r['nin'] == 1), '鞍': len({r['R'] for r in rs if r['nin'] == 1})}
+    M['pay'] = {R: d['pay']['三連単'][0]['yen'] for R, d in res.items() if (d.get('pay') or {}).get('三連単')}
+    M['pace'] = {R: pace(d) for R, d in res.items()}
+    M['win'] = [r for r in rs if r['chaku'] == 1]
+    M['late'] = [r for r in rs if r['in3'] and r['c4'] is not None and r['c4'] >= .6 - 1e-9]
+    by = {(r['R'], r['ub']): r for r in rs}; zz = []
+    jun = {'1枚目': {}, '直線': {}}
+    for R, (z1, z2) in Z.items():
+        d = res[R]; g1 = [x['ub'] for x in z1['grp'][0]]; hana, h4 = d['corner'][0]['seq'][0], d['corner'][-1]['seq'][0]
+        nig = [MARU.index(c) for c in z1['hdl'].get('nige', '') if c in MARU][:1] or g1[:1]
+        top = [x['ub'] for x in z2['hs'][:2]]; i3 = {u for (r, u), v in by.items() if r == R and v['in3']}
+        w = {u for (r, u), v in by.items() if r == R and v['chaku'] == 1}
+        ana = [x['ub'] for x in z2['hs'] if any('穴' in s for s in x['fuda'])]
+        for nm, z in (('1枚目', z1), ('直線', z2)):
+            for i, x in enumerate(z['hs']):
+                r = by.get((R, x['ub']))
+                if r:
+                    k = '1番目' if i == 0 else '2番目' if i == 1 else '3-6番目' if i < 6 else '7番目以降'
+                    c = jun[nm].setdefault(k, [0, 0]); c[1] += 1; c[0] += r['in3']
+        rk = {nm: {x['ub']: i + 1 for i, x in enumerate(z['hs'])} for nm, z in (('1枚目', z1), ('直線', z2))}
+        zz.append({'R': R, 'nige': nig[0], 'hana': hana, 'o1': nig[0] in hana, 'o1t': bool(set(g1) & set(hana)), 'top2': top, 'o4': top[0] in h4,
+                   'hit': len(set(top) & i3), 'win': bool(set(top) & w), 'pace': z1['pace'],
+                   'ana': [[u, by[(R, u)]['nin'], by[(R, u)]['chaku']] for u in ana if (R, u) in by],
+                   'in3': [[r['ub'], r['name'], r['nin'], rk['1枚目'].get(r['ub']), rk['直線'].get(r['ub'])] for r in sorted((v for (x, _), v in by.items() if x == R and v['in3']), key=lambda r: r['chaku'])]})
+    M['zu'], M['jun'] = zz, jun
+    if CY:
+        ho = {}; ya = {}
+        for r in rs:
+            z = CY.get(str(r['R']), {}).get(str(r['ub']))
+            if not z: continue
+            n = sum(1 for x in z['runs'] if re.search(r'\d', x['date']))   # 日付の入った本数（ルール182）
+            for t, k in ((ho, '%s本' % min(n, 3) + ('以上' if n >= 3 else '')), (ya, z['ya'] or 'なし')):
+                c = t.setdefault(k, [0, 0]); c[1] += 1; c[0] += r['in3']
+        M['cyo'] = {'日付入り': ho, '矢印': ya}
+    # 自己点検：どの割り方でも頭数と3着内の合計が元に戻ること
+    for k in ('c4', 'michi', 'cell'):
+        v = M[k].values() if isinstance(M[k], dict) else [(h, n) for _, h, n in M[k]]
+        t = tuple(map(sum, zip(*[(x[0], x[1]) for x in v])))
+        miss = sum(1 for r in rs if (r['c4'] is None if k != 'michi' else r['c1'] is None or r['c4'] is None)) if k != 'cell' else 0
+        if t[1] + miss != M['n']: die('検算が合わない %s: %s 対 %s' % (k, t, M['n']))
+    return M
+
+
+def hyo(M, res, Z, ymd, ven, bb, mada):
+    n = len(res); o = ['# %s/%s %s　%d鞍ぶん・完走%d頭　馬場 %s' % (ymd[4:6], ymd[6:], ven, n, M['n'], '→'.join(bb)), '']
+    if mada: o += ['まだ・足りない鞍: ' + ' '.join('%dR(%s)' % (R, '・'.join(x)) for R, x in mada.items()), '']
+    if M['n'] and n < 6: o += ['※ %d鞍しかない。「いまのところ」と書く（ルール171）。' % n, '']
+    z = M['zu']
+    if z:
+        k = len(z); an = [(x['R'], *y) for x in z for y in x['ana']]
+        o += ['## 図の答え合わせ（図のある%d鞍）' % k, '', '| 物差し | 結果 |', '|---|---|',
+              '| 逃げ馬の札 | %d/%d（同じ位置も入れて%d） |' % (sum(x['o1'] for x in z), k, sum(x['o1t'] for x in z)),
+              '| 直線の先頭＝実際の4角1番手 | %d/%d |' % (sum(x['o4'] for x in z), k),
+              '| 直線の上位2頭 | どちらか3着内 **%d/%d**・勝ち馬 %d・2頭とも %d |' % (sum(x['hit'] > 0 for x in z), k, sum(x['win'] for x in z), sum(x['hit'] == 2 for x in z)),
+              '| 穴の札 | %s |' % (pct(sum(x[3] <= 3 for x in an), len(an)) + '　' + ' '.join('%dR%s(%s人気%d着・%s円)' % (R, mb(u), ni, c, format(M['pay'].get(R, 0), ',')) for R, u, ni, c in an if c <= 3) if an else '札なし'),
+              '| ペースの帯 | %d/%d（帯 %s） |' % (sum(x['pace'] == (M['pace'][x['R']] or '???x')[3] for x in z), k, ' '.join('%d%s' % (x['R'], x['pace']) for x in z)), '',
+              '| 図の順位 | 1番目 | 2番目 | 3-6番目 | 7番目以降 |', '|---|---|---|---|---|']
+        o += ['| %s | %s |' % (nm, ' | '.join(pct(*M['jun'][nm].get(q, (0, 0))) for q in ('1番目', '2番目', '3-6番目', '7番目以降'))) for nm in ('1枚目', '直線')]
+        ms = sorted([x for x in z if not x['hit']] + [x for x in z if x['hit'] and M['pay'].get(x['R'], 0) == max(M['pay'].values(), default=-1)], key=lambda x: -M['pay'].get(x['R'], 0))
+        if ms:
+            o += ['', '外した鞍と、いちばん荒れた鞍']
+            o += ['- %dR %s円　' % (x['R'], format(M['pay'].get(x['R'], 0), ',')) + ' → '.join('%s%s(%s人気・図は1枚目%s位／直線%s位)' % (mb(u), nm, ni, r1, r2) for u, nm, ni, r1, r2 in x['in3']) for x in ms]
+    T = lambda t, b: ['', '**%s**' % t, '', '| ' + ' | '.join(x[0] for x in b) + ' |', '|' + '---|' * len(b), '| ' + ' | '.join(pct(x[1], x[2]) for x in b) + ' |']
+    dd = lambda d: [(k, v[0], v[1]) for k, v in d.items()]
+    o += ['', '## その日の形（すべて3着内率）'] + T('4角の相対位置', M['c4']) + T('最初の角の相対位置', M['c1']) + T('4角の位置（前＝0.2以内）×当日の上がり', dd(M['cell'])) + \
+        T('最初の角→4角', dd(M['michi'])) + T('残り600mで先頭から', M['nk']) + T('枠', M['waku']) + T('馬体重の増減', M['dw'])
+    if M.get('cyo'): o += T('調教・日付の入った追い切り', sorted(dd(M['cyo']['日付入り']))) + T('調教・矢印', dd(M['cyo']['矢印']))
+    o += ['', '## 鞍ごと', '', '| R | 勝ち馬 | 人気 | 通過 | 4角 | 上がり | ペース | 三連単 |', '|---|---|---|---|---|---|---|---|']
+    for r in M['win']:
+        p = M['pace'][r['R']]
+        o.append('| %d | %s%s | %s | %s | %s番手 | %s（%s位） | %s | %s |' % (r['R'], mb(r['ub']), r['name'], r['nin'], '-'.join(map(str, r['tsuka'] or [])), r['b4'], r['agari'], r['ar'], '%s %+.1f' % (p[3], p[2]) if p else '−', format(M['pay'].get(r['R'], 0), ',')))
+    ys = sorted(M['pay'].values()); pc = [p[3] for p in M['pace'].values() if p]
+    o += ['', '- 1番人気 %d勝・3着内%d（%d鞍）' % (M['fav']['勝'], M['fav']['3内'], M['fav']['鞍']),
+          '- 三連単 中央値 %s円・1万円未満%d鞍・最高 %s円' % (format(int(st.median(ys)), ','), sum(y < 10000 for y in ys), format(ys[-1], ',')) if ys else '- 払戻なし',
+          '- ペース H%d/M%d/S%d' % tuple(pc.count(x) for x in 'HMS'),
+          '- 4角0.6以降から3着内: ' + (' '.join('%dR%s(%s人気%d着・上がり%d位)' % (r['R'], mb(r['ub']), r['nin'], r['chaku'], r['ar']) for r in M['late']) or 'なし')]
+    return '\n'.join(o)
+
+
+def baba_png(D, M, ymd, ven, bb, n):
+    css = open(HERE + '/tenkai_zu.css').read() + open(HERE + '/kyou_baba.css').read()
+    dt = datetime.strptime(ymd, '%Y%m%d'); r = lambda x: 100 * x[0] / x[1] if x[1] else 0
+    def bar(lb, x):      # 棒の長さは率そのもの（いちばん高い所を100にしない）
+        v = r(x); c = 'hot' if v >= 35 else 'mid' if v >= 15 else 'cold'
+        return '<div class="row %s"><div class="lb">%s</div><div class="bar"><i style="width:%.1f%%"></i></div><div class="pc">%.0f%%</div></div>' % (c, lb, v, v)
+    c4 = [(h, k) for _, h, k in M['c4']]; mae = (c4[0][0] + c4[1][0], c4[0][1] + c4[1][1]); ush = (c4[3][0] + c4[4][0], c4[3][1] + c4[4][1])
+    kt = '前にいた馬が、そのまま来た' if r(c4[0]) >= 55 and r(ush) <= 8 else '後ろからも届いた' if r(ush) >= 15 else '前が優勢'
+    ce, mi, wn = M['cell'], M['michi'], M['win']; nn = sum(w['b4'] == 1 for w in wn)
+    ys = sorted(M['pay'].values()); hi = max(M['pay'], key=M['pay'].get) if ys else 0; pc = [p[3] for p in M['pace'].values() if p]
+    b = ['<div class="head"><div class="kicker">%s — %s　%d鞍「%s」</div><h1>馬場感</h1><div class="lead">ひとことで言うと <span>「%s」</span></div></div>' % (dt.strftime('%Y.%m.%d ') + dt.strftime('%a').upper(), ven, n, '→'.join(bb), kt),
+         '<div class="gsec"><div class="gh"><em>1</em>4コーナーの位置と、3着以内に来た割合</div><div class="box">' + ''.join(bar(l, x) for l, x in zip(('いちばん前', '前より', 'まん中', '後ろより', 'いちばん後ろ'), c4)) +
+         '<div class="gp">後ろ4割にいた<b>%d頭のうち、3着以内は%d頭</b>。勝ち馬は<b>%d頭中%d頭が4コーナー先頭</b>。</div></div></div>' % (ush[1], ush[0], len(wn), nn),
+         '<div class="gsec"><div class="gh"><em>2</em>位置と終い</div><div class="two"><div class="box"><div class="huge"><div class="num">%d/%d</div><div class="t">4コーナーで前め<br>＋ 終いも速かった馬</div></div></div><div class="box"><div class="huge"><div class="num c">%d/%d</div><div class="t">前にいなくて<br>終いも速くなかった馬</div></div></div></div></div>' % (*ce['前×上がり3位内'], *ce['前以外×4位以下']),
+         '<div class="gsec"><div class="gh"><em>3</em>道中の動き</div><div class="box">' + ''.join(bar(k, mi[k]) for k in mi) + '</div></div>',
+         '<div class="gsec"><div class="gh"><em>4</em>この日の決着</div><ul class="ul"><li><b>1番人気は%d勝</b>、3着以内は%d鞍中%d鞍</li>' % (M['fav']['勝'], M['fav']['鞍'], M['fav']['3内']) +
+         ('<li>三連単は<b>%d鞍中%d鞍が1万円未満</b>（いちばん高いのは%dRの%s円）</li>' % (len(ys), sum(y < 10000 for y in ys), hi, format(ys[-1], ',')) if ys else '') +
+         '<li>ペースは<b>ハイ%d・ミドル%d・スロー%d</b></li></ul></div>' % tuple(pc.count(x) for x in 'HMS')]
+    if M['zu']: b.append('<div class="ng"><div class="gp"><b>外したこと</b> ── 図の「逃げ馬」は<b>%d鞍中%d鞍</b>しか当たっていない。</div></div>' % (len(M['zu']), sum(x['o1'] for x in M['zu'])))
+    b.append('<div class="note"><div class="gp">この日%d鞍だけの数字です。馬場は日で動きます。</div></div>' % n)
+    open(D + '/baba.html', 'w').write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>馬場感</title><style>%s</style></head><body>%s</body></html>' % (css, ''.join(b)))
+    save(D + '/baba_job.json', [{'html': D + '/baba.html', 'png': D + '/baba.png'}])
+    q = subprocess.run(['node', HERE + '/kyou_shot.js', D + '/baba_job.json'], capture_output=True, text=True)
+    if q.returncode: print('★ 馬場感の画像に失敗:', q.stderr[-200:])
+
+
+# ───────── 道具を直したときの点検 ─────────
+def onaji(a):
+    """作業中の scripts/ana と HEAD で同じカードを描き、HTML がバイト単位で同じかを見る。"""
+    cards = sorted(glob.glob(REPO + '/tests/cards/*.json'))
+    if not cards: die('tests/cards/ が空です')
+    tmp = tempfile.mkdtemp(); wt = tmp + '/wt'
+    subprocess.run(['git', '-C', REPO, 'worktree', 'add', '--detach', '-q', wt, opt(a, '--rev', 'HEAD')], check=True)
+    try:
+        jobs = []
+        for c in cards:
+            ven = os.path.basename(c)[:-5].split('_')[0]
+            jobs += [(c, ven, k, way) for k, way in list(WAYS.items()) + [('既定', []), ('c4', ['--c4'])]]
+
+        def one(j):
+            c, ven, k, way = j; got = []
+            for root in (REPO, wt):
+                o = '%s/%d_%s_%s.html' % (tmp, root == wt, ven, k)
+                r = py('tenkai_zu.py', c, o, '--ven', ven, '--date', 'TEST', *way, cwd=root + '/scripts/ana')
+                got.append(open(o, 'rb').read() if r.returncode == 0 else b'ERR' + r.stderr.encode()[-200:])
+            return '%s %s' % (ven, k), got[0] == got[1], got
+        res = list(ThreadPoolExecutor(os.cpu_count() or 2).map(one, jobs))
+    finally:
+        subprocess.run(['git', '-C', REPO, 'worktree', 'remove', '--force', wt])
+    bad = [n for n, ok, _ in res if not ok]; er = [n for n, _, g in res if g[0][:3] == b'ERR']
+    print('%d通り中 %d通りが同じ' % (len(res), len(res) - len(bad)))
+    for n in bad: print('  違う:', n)
+    for n in er: print('  描けない:', n)
+    shutil.rmtree(tmp, ignore_errors=True)
+    sys.exit(1 if bad or er else 0)
+
+
+def cookie(a):
+    """競馬ブックの cookie を標準入力から入れる。値は画面に出さない。効かなければ元に戻す。"""
+    import cyokyo
+    v = ' '.join(sys.stdin.read().split())
+    v = re.sub(r'^(header\s*=\s*)?["\']?\s*(cookie\s*:)?\s*', '', v, flags=re.I).rstrip('"\'').strip()
+    if '=' not in v or '"' in v: die('cookie の形をしていません（name=value; name=value …）')
+    p = os.path.join(HERE, 'kb.conf'); old = open(p).read() if os.path.exists(p) else None
+    def put(x):
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600); os.write(fd, x.encode()); os.close(fd)
+    put('header = "Cookie: %s"\n' % v)
+    n = len(cyokyo.get('2026181001011130').encode())      # 11/30 大井1R。生きていれば40KB以上（ルール140）
+    if n < 30000:
+        if old is not None: put(old)
+        die('この cookie では読めません（%d バイト＝ログイン前のページ）。元に戻しました' % n)
+    print('OK。調教が読めます（%d バイト）' % n)
+
+
+def rule(a):
+    t = open(REPO + '/notes/rules.md', encoding='utf-8').read()
+    for n in a:
+        m = re.search(r'^%s\. .*?(?=^\d+\. |^#|\Z)' % re.escape(n), t, re.M | re.S)
+        print(m.group(0).rstrip() if m else 'ルール%s は見つかりません' % n, '\n')
+
+
+if __name__ == '__main__':
+    sys.path.insert(0, HERE); os.chdir(HERE)
+    c = {'zu': zu, 'kekka': kekka, 'onaji': onaji, 'rule': rule, 'cookie': cookie}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+    c(sys.argv[2:]) if c else print(__doc__)

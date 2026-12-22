@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(python3 scripts/ana/kyou.py:*)",
+      "Bash(python3 -m unittest tests.test_kyou:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|SendUserFile",
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/ana/guard.py\"", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+/* 馬場感の画像（kyou.py kekka）。2026-12-14 にユーザーへ出した画像の見た目をそのまま使う */
+.lead{font-size:21px;font-weight:900;color:#fff;line-height:1.5;margin:4px 0 2px}
+.lead span{color:var(--acc)}
+.sub{font-size:13.5px;color:var(--dim);font-weight:700;margin-bottom:2px}
+.gsec{margin:26px 0 0}
+.gh{font-size:19px;font-weight:900;color:#fff;margin:0 0 10px;letter-spacing:.03em}
+.gh em{font-style:normal;color:var(--acc);margin-right:10px}
+.gp{font-size:14.5px;line-height:1.8;color:#d7d7de;margin:8px 0 0}
+.gp b{color:#fff}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 20px}
+.row{display:grid;grid-template-columns:118px 1fr 92px;align-items:center;gap:12px;margin:9px 0}
+.row .lb{font-size:14px;font-weight:900;color:#e6e6ec}
+.row .pc{font-size:20px;font-weight:900;text-align:right}
+.bar{height:22px;border-radius:6px;background:#23232a;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:6px}
+.hot i{background:linear-gradient(90deg,#ff5a4e,#e8362f)}
+.mid i{background:linear-gradient(90deg,#d8a84a,#9a7730)}
+.cold i{background:linear-gradient(90deg,#50505e,#3a3a46)}
+.hot .pc{color:#ff8e86}.mid .pc{color:#e3bd6a}.cold .pc{color:#8a8a99}
+.huge{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.huge .num{font-size:40px;font-weight:900;color:#ff8e86;letter-spacing:.02em}
+.huge .num.c{color:#8a8a99}
+.huge .t{font-size:15px;font-weight:800;color:#e6e6ec}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.note{border-left:4px solid var(--gold);padding:10px 0 10px 15px;margin-top:12px}
+.note .gp{color:#e6ddc6;margin:0}
+.ng{border-left:4px solid var(--acc);padding:10px 0 10px 15px;margin-top:12px}
+.ng .gp{margin:0}
+.ul{font-size:15px;line-height:2.0;color:#e6e6ec;margin:10px 0 0;padding:0;list-style:none}
+.ul li{padding-left:24px;position:relative}
+.ul li:before{content:"→";position:absolute;left:0;color:var(--acc);font-weight:900}
+.ul b{color:#fff}
