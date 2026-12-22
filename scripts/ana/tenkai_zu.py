@@ -563,6 +563,7 @@ CHOKU = False            # True なら直線の図（--chokusen）
 OBI = False              # --obi
 OBI_NONAME = False       # --obi-noname（帯の名前を出さない。色と境目の線は残る）
 NIGE = False             # --nige
+JI_OLD = False           # --ji-old（ルール135 の字の直しを止める）
 AGE = False              # --age
 # ★ 2026-12-02 夜（CLAUDE.md ルール94・ルール82）、--age の上げ幅を**2枚の図に描いた順位**の差にした。
 #   それまでは生の pos_c1 / pos_c4 の順位差で、ルール87・89・92（人気・本数・距離・枠）を足した
@@ -891,7 +892,8 @@ def mikata(dist, rows, choku=False):
         #   それまで pos4（中央値）を書いていて、**図が描いている位置と別の数字**だった
         #   （ルール65と同じ「図と説明が食い違う」形）。pos_c4 は --age の順位の動きと
         #   直線の図の横位置を決めている値そのもの。
-        if (r['gain'] or 0) >= .20 and r.get('pos0') is not None and r.get('pos_c4') is not None:
+        if (r['gain'] or 0) >= .20 and r.get('pos0') is not None and r.get('pos_c4') is not None \
+                and (JI_OLD or r['pos0'] - r['pos_c4'] >= .10):      # ★ ルール135。書いた数字が上がっていない馬は書かない
             s.append('%s%sは最初のコーナー%.2fから4コーナー%.2fまで押し上げる型。'
                      % (maru(r['ub']), html.escape(r['name']), r['pos0'], r['pos_c4']))
     shi = [r for r in sorted(rows, key=lambda r: (r['srank'] is None, r['srank'] or 99))
@@ -1924,6 +1926,8 @@ def main():
     TAG_OLD = '--tag-old' in a   # ルール96 の札の箱・帯の名前の重なり直しを止める
     OBI_NONAME = '--obi-noname' in a or '--namae-only' in a   # 帯の名前を出さない（ルール98）
     NIGE = '--nige' in a
+    global JI_OLD
+    JI_OLD = '--ji-old' in a     # ルール135
     AGE = '--age' in a
     AGE_OLD = '--age-old' in a
     ANATAG = '--anatag' in a
@@ -2424,6 +2428,8 @@ def main():
             if NIGE:
                 q = [r for r in pr if r.get('pos_c1') is not None]
                 q.sort(key=lambda r: r['pos_c1'])
+                if not JI_OLD:
+                    q = pr       # ★ ルール135。図の並びの先頭（人気・距離・枠を混ぜたあと）に揃える
                 hdl.append((R, 'nige', '逃げ馬',
                             _nm(q[0]) if q else ''))
             if AGE and age_rk:
@@ -2448,7 +2454,8 @@ def main():
                 an = ana_pick(rows)
                 hdl.append((R, 'ana', '穴　道中で下げない',
                             '　　'.join(('%s %d人気' % (_nm(r), r['nin'])) if r.get('nin')
-                                        else _nm(r) for r in an)))
+                                        else _nm(r) for r in an)
+                            or ('' if JI_OLD or any(r.get('nin') for r in rows) else '@待ち')))
         tmpl = (
             '<div class="race"><div class="rh"><span class="rn">%dR</span>'
             '<span class="rt">%s</span>'
@@ -2552,6 +2559,8 @@ def main():
         for R_, cls, tag, bodytx in hdl:
             inner = ('<span class="nmx %s">%s</span>' % (cls, bodytx)) if bodytx.strip() \
                 else '<span class="non">なし</span>'
+            if bodytx == '@待ち':        # ★ ルール135。人気が未発表のときは「なし」ではない
+                inner = '<span class="non">人気の発表待ち</span>'
             # ★ 2026-11-28、%d → %s。鞍番号が文字（'6'）で入る出馬表だと、
             #   見出しの下の行（--nige / --age / --anatag）を複数鞍で出したとき落ちていた。
             #   数字で入っていた鞍の出力は同じ（'%s' % 6 も '%d' % 6 も「6」）。
