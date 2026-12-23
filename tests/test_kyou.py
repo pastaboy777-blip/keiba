@@ -66,6 +66,32 @@ class Zu(unittest.TestCase):
                     self.assertTrue(any('向き' in x for x in kowa), kowa)
 
 
+class Uma(unittest.TestCase):
+    H = ('<h2>アウストロ</h2><td>2025/01/30</td><td>名古屋</td><td>11</td><td>梅見月杯 オープン</td><td>[</td><a>過去映像</a><td>]</td><td>ダ1500</td><td>良</td><td>小雪</td>'
+         '<td>10</td><td>1</td><td>1/12</td><td>1:33.7</td><td>0.4</td><td>37.8</td><td>528</td><td>秋元耕</td><td>57.0</td><td>小澤宏</td>'
+         '<td>2024/06/18</td><td>Ｊ中山</td><td>5</td><td>３歳未勝利</td><td>芝1600</td><td>良</td><td>曇</td><td>1</td><td>2</td><td>3/16</td><td>1:35.0</td>'
+         '<i>■</i><td>戦績</td><td>生涯</td><td>合計</td><td>1</td><td>0</td><td>1</td><td>0</td><td>2</td>'
+         '<i>■</i><td>競馬場別戦績</td><td>着別回数</td><td>1着</td><td>中山</td><td>0</td><td>0</td><td>1</td><td>0</td><td>1</td><td>名古屋</td><td>1</td><td>0</td><td>0</td><td>0</td><td>1</td>'
+         '<i>■</i><td>回り別戦績</td><td>右回り</td><td>1</td><td>0</td><td>1</td><td>0</td><td>2</td><td>左回り</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><i>■</i>')
+
+    def test_yomu(self):
+        import kyou_uma as U
+        z = U.yomu(self.H)
+        self.assertEqual(z['回り別'], {'右回り': [1, 0, 1, 0, 2], '左回り': [0] * 5})
+        self.assertEqual(z['競馬場別'], {'中山': [0, 0, 1, 0, 1], '名古屋': [1, 0, 0, 0, 1]})
+        self.assertEqual(z['合計'], [1, 0, 1, 0, 2])
+        self.assertEqual([(x['ven'], x['sur'], x['dist'], x['chaku'], x['n']) for x in z['履歴']], [('名古屋', 'ダ', 1500, 1, 12), ('中山', '芝', 1600, 3, 16)])
+        self.assertEqual([U.mawari(*x) for x in (('浦和', 1400), ('大井', 1200), ('大井', 1650), ('川崎', 900))], list('左右左左'))
+
+    def test_futatsu(self):
+        old = kyou.kaisai; kyou.kaisai = lambda d: {'浦和': 'A', '大井': 'B'}
+        try:
+            with self.assertRaises(kyou.Futatsu): kyou.pick(['--date', '20261224'], False)
+            self.assertEqual(kyou.pick(['--date', '20261224', '--ven', '大井'], False), ('20261224', '大井', 'B'))
+        finally:
+            kyou.kaisai = old
+
+
 class Guard(unittest.TestCase):
     def go(self, tool, **i):
         return subprocess.run([sys.executable, ANA + '/guard.py'], input=json.dumps({'tool_name': tool, 'tool_input': i}),

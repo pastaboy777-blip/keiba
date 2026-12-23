@@ -4,6 +4,7 @@
 
   python3 kyou.py zu    [--R 1-5]   図を作る（場・日・レースID・馬場・新馬戦は自分で判定）
   python3 kyou.py kekka             終わった鞍ぜんぶを取って検証（途中でも最後でも同じ）
+  python3 kyou.py uma / hida / migi / jou 中山   馬の生涯成績（kyou_uma.py）。回り巧者の画像・場の実績
   python3 kyou.py rule 78 [79 ...]  notes/rules.md の項を出す
   python3 kyou.py cookie < 値       競馬ブックの cookie を入れて、読めるか確かめる（値は表示しない）
   python3 kyou.py onaji             tenkai_zu.py を直したとき、直す前（HEAD）と図が同じか
@@ -106,10 +107,27 @@ def pick(a, back):
         if not back and not ymd and d == t.strftime('%Y%m%d') and t.hour >= 16:
             k = {v: b for v, b in k.items() if not owatta(d, b)}
         if len(k) > 1:
-            die('%s は南関が2場あります: %s。--ven で選んでください' % (d, '・'.join(k)))
+            raise Futatsu(d, list(k))
         if k:
             return (d,) + next(iter(k.items()))
     die('南関の開催が見つかりません（%s〜%s）' % (days[0], days[-1]))
+
+
+class Futatsu(Exception):
+    """同じ日に南関が2場ある。"""
+
+
+def ryoho(f, name, a):
+    """f(a) を動かす。場を言われていない日に2場あれば、両方を並べて動かす。"""
+    try:
+        return f(a)
+    except Futatsu as e:
+        d, vs = e.args
+    print('%s/%s は %s の%d場。両方やります。\n' % (d[4:6], d[6:], '・'.join(vs), len(vs)), flush=True)
+    ps = [subprocess.Popen([sys.executable, HERE + '/kyou.py', name] + a + ['--date', d, '--ven', v], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for v in vs]
+    out = [p.communicate()[0] for p in ps]
+    print(('\n' + '─' * 30 + '\n').join(out))
+    sys.exit(max(p.returncode for p in ps))
 
 
 def owatta(ymd, base):
@@ -282,7 +300,7 @@ def zu(a):
         r = py('syutuba.py', base, D + '/card_new.json', '--R', '%d-%d' % (min(Rs), max(Rs)))
         card = load(D + '/card_new.json', {})
         if r.returncode or not card: die('出馬表が取れません\n' + r.stdout[-400:] + r.stderr[-400:])
-    card = {R: v for R, v in card.items() if int(R) in Rs}
+    card = {R: v for R, v in card.items() if int(R) in Rs and v['horses'] and v.get('dist')}      # 11Rまでの日もある
     if not off:
         done = [R for R, v in card.items() if start_at(ymd, v['start']) and start_at(ymd, v['start']) < now()
                 and (not opt(a, '--R') or os.path.exists('%s/zu/b%s.html' % (D, R)))]
@@ -679,5 +697,9 @@ def rule(a):
 
 if __name__ == '__main__':
     sys.path.insert(0, HERE); os.chdir(HERE)
-    c = {'zu': zu, 'kekka': kekka, 'onaji': onaji, 'rule': rule, 'cookie': cookie}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+    sys.modules['kyou'] = sys.modules['__main__']
+    import kyou_uma as KU
+    c = {'uma': lambda a: ryoho(KU.uma, 'uma', a), 'jou': lambda a: ryoho(KU.jou, 'jou', a),
+         'migi': lambda a: ryoho(lambda x: KU.kousha(x, '右'), 'migi', a), 'hida': lambda a: ryoho(lambda x: KU.kousha(x, '左'), 'hida', a),
+         'zu': lambda a: ryoho(zu, 'zu', a), 'kekka': lambda a: ryoho(kekka, 'kekka', a), 'onaji': onaji, 'rule': rule, 'cookie': cookie}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     c(sys.argv[2:]) if c else print(__doc__)

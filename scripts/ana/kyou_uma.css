@@ -1,0 +1,11 @@
+/* 右回り・左回り巧者の一覧（kyou_uma.py） */
+.lead{font-size:17px;font-weight:800;line-height:1.7;color:#e6e6ec;margin-top:4px}.lead b{color:#ffd77a}
+.t{display:grid;grid-template-columns:46px 1fr 190px 190px;align-items:center;gap:10px;padding:11px 18px;border-top:1px solid #2a2a33}
+.hd{border:0;padding:8px 18px 4px;font-size:15px;font-weight:800;color:#a9a9b6}.hd span{text-align:right}
+.t .n{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:20px;border:2px solid #fff}
+.t .nm{font-size:22px;font-weight:900;color:#fff;text-shadow:none}.t .nm i{font-style:normal;font-size:15px;color:#a9a9b6;margin-left:10px;font-weight:700}
+.t em{font-style:normal;font-size:14px;font-weight:900;border-radius:5px;padding:2px 9px;margin-left:12px;white-space:nowrap}
+em.ok{background:#5fdc7c;color:#06290f}em.ng{background:#55555f;color:#e6e6ec}em.few{background:none;color:#a9a9b6;border:1px solid #55555f}
+.v{text-align:right}.v b{font-size:26px;color:#c9c9d2}.v.r b{color:#ff8e86}.v i{display:block;font-style:normal;font-size:14px;color:#a9a9b6;font-weight:700}
+.ex{border-top:1px solid #2a2a33;padding:12px 18px;font-size:15.5px;line-height:1.8;color:#c9c9d2;font-weight:700}.ex b{color:#8fc2ff}
+.ft{font-size:14.5px;line-height:1.8;color:#a9a9b6;margin-top:16px}
