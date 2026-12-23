@@ -983,6 +983,12 @@ KINSEI_OLD = False
 VEN_OTHER = {'大井': 0.4}
 VEN_PZ = {'大井': 0.04}
 OTHER_OLD = False
+# ★ 2026-12-23、浦和のスタートの図にも ① を入れる（全距離・重みは大井・川崎と同じ0.4。main() で表に足す）。
+#   2026年の562鞍（`ev_ura800.py --ven 浦和 --what A`・境 2026/06/01）で4通りとも ずれ↓・先頭↑。0.3・0.5 も同じ。
+#   効いているのは 1300m 以上（800m などの走が混ざる側）。**800m の鞍だけ（92鞍）では良くなっていない**（前半は ずれ↑）。
+#   VEN_MAP は入れていないので、同じ地点の走が1本も無い馬は4角で代用のまま。
+#   `--other-ura-old` で浦和だけ止まる（`--other-old` は全場）。
+OTHER_URA = 0.4
 PZ_OLD = False
 
 
@@ -1970,6 +1976,8 @@ def main():
         VEN_MAP = dict(VEN_MAP, 川崎=True)
         VEN_JKMID1 = dict(VEN_JKMID1, 川崎=KAWA3Y['jkmid1'])
         VEN_NASHI = VEN_NASHI | {('川崎', True)}
+    if '--other-ura-old' not in a:   # 浦和のスタートの図に地点の違う走を混ぜる（上の OTHER_URA の★）
+        VEN_OTHER = dict(VEN_OTHER, 浦和=OTHER_URA)
     if KEIKOU:
         try:
             KK = json.load(open(os.path.join(HERE, 'ooi3y_page', 'keikou.json')))
