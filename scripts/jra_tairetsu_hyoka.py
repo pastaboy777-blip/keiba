@@ -95,6 +95,11 @@ def _hosei_nashi(Z):
 
 
 # ---- 測る ----------------------------------------------------------------------------------------
+@han("dirt-pace-nashi", "ダートのペース想定を0.3秒遅くしない(jra_tenkai_zu.py --dirt-pace-nashi)")
+def _dirt_pace_nashi(Z):
+    Z.DIRT_PACE = 0.0
+
+
 def corner(c) -> list[int]:
     return [int(x) for x in (re.findall(r"\d+", c) if isinstance(c, str) else c or [])]
 

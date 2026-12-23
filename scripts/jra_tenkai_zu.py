@@ -727,6 +727,12 @@ def learned_pace(data_path: str, before: str, *, place, dist, surface, n, baba=N
     return pred, len(tr), conf, q, est
 
 
+# 中山・中京・阪神のダートは、想定より実際のほうが遅く流れる日が続いた(2026-12-05・12・13・20)ので、
+# 前後半差の想定を +0.3秒(遅いほう)へずらす。芝とほかの場は変えない。--dirt-pace-nashi で前のとおり
+DIRT_PACE = 0.3
+DIRT_PACE_BA = ("中山", "中京", "阪神")
+
+
 def pace_lgbm_diff(data_path, before, fc, base):
     """ペースの LightGBM(scripts/jra_pace_lgbm.py、検証 3区分 64.6→65.7%・ダ 58.4→60.3%)で前後半差を出す。
     材料が揃う --from-data のときだけ。使えなければ None。"""
@@ -790,7 +796,8 @@ def pace_lgbm_diff(data_path, before, fc, base):
             fc.rel = (["遅め", "平均", "速め"][int(pr.argmax())], float(pr.max()), [float(v) for v in pr])
         except Exception:  # noqa: BLE001
             fc.rel = None
-    return float(reg.predict(np.array([x]))[0])
+    zure = DIRT_PACE if d["surface"] == "ダ" and d["place"] in DIRT_PACE_BA else 0.0
+    return float(reg.predict(np.array([x]))[0]) + zure
 
 
 def _toujitsu_weight(key, default):
@@ -2818,10 +2825,14 @@ def main() -> None:
     ap.add_argument("--dump-ichi", help="盤面に描いた値(向き・前から何番目・内から何段目・札・ペースなど)を鞍ごとに JSON で書き出す。"
                     "HTML は変わらない(scripts/jra_dasu.py の読み下しに使う)")
     ap.add_argument("--kb-debug", action="store_true", help="厩舎の話の札を、鞍ごとに「馬番: 札 ← 拾った語」で出す")
+    ap.add_argument("--dirt-pace-nashi", action="store_true",
+                    help="中山・中京・阪神のダートのペース想定を0.3秒遅くしない(2026-12-22 までの形)")
     ap.add_argument("--miyasusa-nashi", action="store_true",
                     help="2026-12-22 の見やすさの直し(盤面の端の内・外の字／空の過去の回／逃げ馬の「も並ぶ」／少ない鞍の「参考」)を元に戻す")
     a = ap.parse_args()
-    global MIYASUSA_NASHI
+    global MIYASUSA_NASHI, DIRT_PACE
+    if a.dirt_pace_nashi:
+        DIRT_PACE = 0.0
     MIYASUSA_NASHI = a.miyasusa_nashi
     global ICHI
     ICHI = {} if a.dump_ichi else None
