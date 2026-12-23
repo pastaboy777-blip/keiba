@@ -66,6 +66,13 @@ class Zu(unittest.TestCase):
                     self.assertTrue(any('向き' in x for x in kowa), kowa)
 
 
+class Maru(unittest.TestCase):
+    def test_oi(self):
+        h = lambda u, *f: {'ub': u, 'fuda': list(f)}
+        a = {'hs': [h(1, '終い1位'), h(2), h(3, '終い3位'), h(4, '終い2位')]}
+        self.assertEqual(kyou.oi_uma(a, {'hs': []}), ([4], [1]))
+
+
 class Uma(unittest.TestCase):
     H = ('<h2>アウストロ</h2><td>2025/01/30</td><td>名古屋</td><td>11</td><td>梅見月杯 オープン</td><td>[</td><a>過去映像</a><td>]</td><td>ダ1500</td><td>良</td><td>小雪</td>'
          '<td>10</td><td>1</td><td>1/12</td><td>1:33.7</td><td>0.4</td><td>37.8</td><td>528</td><td>秋元耕</td><td>57.0</td><td>小澤宏</td>'

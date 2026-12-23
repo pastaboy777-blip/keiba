@@ -5,6 +5,7 @@
   python3 kyou.py zu    [--R 1-5]   図を作る（場・日・レースID・馬場・新馬戦は自分で判定）
   python3 kyou.py kekka             終わった鞍ぜんぶを取って検証（途中でも最後でも同じ）
   python3 kyou.py uma / hida / migi / jou 中山   馬の生涯成績（kyou_uma.py）。回り巧者の画像・場の実績
+  python3 kyou.py maru [--R 6-12]   終い1・2位で後ろから行く馬に赤丸をつけた図（m<R>.png）
   python3 kyou.py rule 78 [79 ...]  notes/rules.md の項を出す
   python3 kyou.py cookie < 値       競馬ブックの cookie を入れて、読めるか確かめる（値は表示しない）
   python3 kyou.py onaji             tenkai_zu.py を直したとき、直す前（HEAD）と図が同じか
@@ -351,6 +352,46 @@ def zu(a):
     print('\n送る画像: ' + ' '.join('%s/zu/r%s.png' % (D, R) for R in todo))
     print('馬名だけ: 同じ所の n<R>.png（2枚組）／p<R>.png（直線だけ）   所要 %.0f秒' % (time.time() - t0))
     if ng: sys.exit(3)
+
+
+def oi_uma(a, b):
+    """終いの札が1位・2位で、1枚目の図で後ろ半分にいる馬 → (丸をつける馬番, 前にいるので外した馬番)。"""
+    up = [x['ub'] for x in a['hs']]; f = {x['ub'] for z in (a, b) for x in z['hs'] if {'終い1位', '終い2位'} & set(x['fuda'])}
+    m = [u for u in up if u in f and up.index(u) + 1 > len(up) / 2]
+    return m, [u for u in up if u in f and u not in m]
+
+
+def maru(a):
+    """出してある図に、後ろから行く終い1・2位の馬へ赤丸をつけた別の1枚（m<R>.png）。図の中身・元の r<R>.png は変えない。"""
+    ds = [(load(p), os.path.dirname(p)) for p in glob.glob(os.path.expanduser('~/kawa/day/*/state.json'))]
+    d = opt(a, '--date') or max((s['ymd'] for s, _ in ds), default=None)
+    ds = [(s, q) for s, q in ds if s['ymd'] == d and opt(a, '--ven') in (None, s['ven'])]
+    if not ds: die('先に kyou.py zu で図を作ってください')
+    if len(ds) > 1: raise Futatsu(d, [s['ven'] for s, _ in ds])
+    S, D = ds[0]; z = D + '/zu/'; card = load(D + '/card.json'); dt = datetime.strptime(d, '%Y%m%d')
+    Rs = [str(R) for R in rng(a) if os.path.exists(z + 'b%d.html' % R)]
+    com = ['--ven', S['ven'], '--date', dt.strftime('%Y.%m.%d ') + dt.strftime('%a').upper()] + (['--baba', S['baba']] if S.get('baba') else [])
+    pick_ = {R: oi_uma(zu_read(z + 'a%s.html' % R), zu_read(z + 'b%s.html' % R)) for R in Rs}
+
+    def draw(j):
+        k, o, R = j; m = pick_[R][0]
+        r = py('tenkai_zu.py', D + '/card.json', z + o + R + '.html', '--R', R, *com, *WAYS[k], '--no-marulegend', *(['--each', '--ana', '%s:%s' % (R, ','.join(map(str, m)))] if m else []))
+        if r.returncode: return '%sR 図: %s' % (R, r.stderr.strip()[-200:])
+        x, y = zu_read(z + k + R + '.html'), zu_read(z + o + R + '.html')
+        n = open(z + o + R + '.html', encoding='utf-8').read().count('class="ring"')
+        if x['hs'] != y['hs'] or n != len(m): return '%sR 元の図と違う（丸%d・馬%d）' % (R, n, len(m))
+    jobs = [(k, o, R) for R in Rs for k, o in (('a', 'c'), ('b', 'd'))]
+    with ThreadPoolExecutor(os.cpu_count() or 2) as ex:
+        ng = [x for x in ex.map(draw, jobs) if x]
+        if ng: die('\n'.join(ng))
+        save(z + 'maru.json', [{'html': z + o + R + '.html', 'png': z + o + R + '.png'} for _, o, R in jobs])
+        r = subprocess.run(['node', HERE + '/kyou_shot.js', z + 'maru.json'], capture_output=True, text=True)
+        if r.returncode: die('画像化に失敗: ' + r.stderr[-300:])
+        list(ex.map(lambda R: tate(D, R, 'c', 'd', 'm'), Rs))
+    nm = {R: {h['ub']: h['name'] for h in card[R]['horses']} for R in Rs}; f = lambda R, us: '、'.join(mb(u) + nm[R][u] for u in us) or '−'
+    print('| R | 赤丸（終い1・2位で、1枚目の後ろ半分） | 終い1・2位だが前にいる馬（丸なし） |\n|---|---|---|')
+    for R in Rs: print('| %s | %s | %s |' % (R, f(R, pick_[R][0]), f(R, pick_[R][1])))
+    print('\n%s %s　カード %s\n送る画像: %s' % (d, S['ven'], S.get('card_at'), ' '.join(z + 'm%s.png' % R for R in Rs)))
 
 
 def tate(D, R, up, dn, out):
@@ -702,5 +743,5 @@ if __name__ == '__main__':
     import kyou_uma as KU
     c = {'uma': lambda a: ryoho(KU.uma, 'uma', a), 'jou': lambda a: ryoho(KU.jou, 'jou', a),
          'migi': lambda a: ryoho(lambda x: KU.kousha(x, '右'), 'migi', a), 'hida': lambda a: ryoho(lambda x: KU.kousha(x, '左'), 'hida', a),
-         'zu': lambda a: ryoho(zu, 'zu', a), 'kekka': lambda a: ryoho(kekka, 'kekka', a), 'onaji': onaji, 'rule': rule, 'cookie': cookie}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+         'zu': lambda a: ryoho(zu, 'zu', a), 'maru': lambda a: ryoho(maru, 'maru', a), 'kekka': lambda a: ryoho(kekka, 'kekka', a), 'onaji': onaji, 'rule': rule, 'cookie': cookie}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     c(sys.argv[2:]) if c else print(__doc__)
