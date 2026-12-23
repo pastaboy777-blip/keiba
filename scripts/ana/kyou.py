@@ -615,24 +615,25 @@ def baba_png(D, M, ymd, ven, bb, n):
     dt = datetime.strptime(ymd, '%Y%m%d'); r = lambda x: 100 * x[0] / x[1] if x[1] else 0
     def bar(lb, x):      # 棒の長さは率そのもの（いちばん高い所を100にしない）
         v = r(x); c = 'hot' if v >= 35 else 'mid' if v >= 15 else 'cold'
-        return '<div class="row %s"><div class="lb">%s</div><div class="bar"><i style="width:%.1f%%"></i></div><div class="pc">%.0f%%</div></div>' % (c, lb, v, v)
+        return '<div class="row %s"><div class="lb">%s</div><div class="bar"><i style="width:%.1f%%"></i></div><div class="pc">%.0f%%<i>%d/%d頭</i></div></div>' % (c, lb, v, v, x[0], x[1])
     c4 = [(h, k) for _, h, k in M['c4']]; mae = (c4[0][0] + c4[1][0], c4[0][1] + c4[1][1]); ush = (c4[3][0] + c4[4][0], c4[3][1] + c4[4][1])
     kt = '4コーナーで前にいた馬が来た' if r(c4[0]) >= 55 and r(ush) <= 8 else '後ろからも届いた' if r(ush) >= 15 else '前が優勢'
     ce, mi, wn = M['cell'], M['michi'], M['win']; nn = sum(w['b4'] == 1 for w in wn)
     ys = sorted(M['pay'].values()); hi = max(M['pay'], key=M['pay'].get) if ys else 0; pc = [p[3] for p in M['pace'].values() if p]
     b = ['<div class="head"><div class="kicker">%s — %s　%d鞍「%s」</div><h1>馬場感</h1><div class="lead">ひとことで言うと <span>「%s」</span></div></div>' % (dt.strftime('%Y.%m.%d ') + dt.strftime('%a').upper(), ven, n, '→'.join(bb), kt),
-         '<div class="gsec"><div class="gh"><em>1</em>4コーナーの位置と、3着以内に来た割合</div><div class="box">' + ''.join(bar(l, x) for l, x in zip(('いちばん前', '前より', 'まん中', '後ろより', 'いちばん後ろ'), c4)) +
+         '<div class="gsec"><div class="gh"><em>1</em>4コーナーの位置と、3着以内に来た割合</div><div class="box">' + ''.join(bar(l, x) for l, x in zip(('前2割', '前より', 'まん中', '後ろより', '後ろ2割'), c4)) +
          '<div class="gp">後ろ4割にいた<b>%d頭のうち、3着以内は%d頭</b>。勝ち馬は<b>%d頭中%d頭が4コーナー先頭</b>、うち最初から先頭だったのは<b>%d頭</b>。</div></div></div>' % (ush[1], ush[0], len(wn), nn, sum(w['b4'] == 1 and w['c1'] == 0 for w in wn)),
-         '<div class="gsec"><div class="gh"><em>2</em>位置と終い</div><div class="two"><div class="box"><div class="huge"><div class="num">%d/%d</div><div class="t">が3着以内（来た／いた）<br>4コーナーで前め＋終いも速かった馬</div></div></div><div class="box"><div class="huge"><div class="num c">%d/%d</div><div class="t">が3着以内（来た／いた）<br>前にいなくて終いも速くなかった馬</div></div></div></div><div class="gp">終いは<b>この日の結果の上がり3位以内</b>。発走前には分からない。</div></div>' % (*ce['前×上がり3位内'], *ce['前以外×4位以下']),
-         '<div class="gsec"><div class="gh"><em>3</em>道中の動き</div><div class="box">' + ''.join(bar(k, mi[k]) for k in mi) + '</div></div>',
+         '<div class="gsec"><div class="gh"><em>2</em>位置と終い</div><div class="two"><div class="box"><div class="huge"><div class="num">%d/%d</div><div class="t">が3着以内（来た／いた）<br>4コーナーで前2割＋終いも速かった馬</div></div></div><div class="box"><div class="huge"><div class="num c">%d/%d</div><div class="t">が3着以内（来た／いた）<br>前2割にいなくて、終いも速くなかった馬</div></div></div></div><div class="gp">終いは<b>この日の結果の上がり3位以内</b>。発走前には分からない。</div></div>' % (*ce['前×上がり3位内'], *ce['前以外×4位以下']),
+         '<div class="gsec"><div class="gh"><em>3</em>最初の角 → 4コーナーの動きと、3着以内に来た割合</div><div class="box">' + ''.join(bar(k, mi[k]) for k in mi) + '</div></div>',
          '<div class="gsec"><div class="gh"><em>4</em>この日の決着</div><ul class="ul"><li><b>1番人気は%d勝</b>、3着以内は%d鞍中%d鞍</li>' % (M['fav']['勝'], M['fav']['鞍'], M['fav']['3内']) +
-         ('<li>三連単は<b>%d鞍中%d鞍が1万円未満</b>（いちばん高いのは%dRの%s円）</li>' % (len(ys), sum(y < 10000 for y in ys), hi, format(ys[-1], ',')) if ys else '') +
+         ('<li>三連単は<b>%d鞍中%d鞍が1万円未満</b>、<b>10万円以上は%d鞍</b>（いちばん高いのは%dRの%s円）</li>' % (len(ys), sum(y < 10000 for y in ys), sum(y >= 100000 for y in ys), hi, format(ys[-1], ',')) if ys else '') +
          '<li>ペースは<b>ハイ%d・ミドル%d・スロー%d</b></li></ul></div>' % tuple(pc.count(x) for x in 'HMS')]
     if M['zu']:
         z = M['zu']; an = [y for x in z for y in x['ana']]
-        b.append('<div class="ng"><div class="gp"><b>外したこと</b> ── 図の「逃げ馬」が当たったのは<b>%d鞍中%d鞍</b>、穴の札は<b>%s</b>、ペースの帯は<b>%d鞍中%d鞍</b>。<br>直線の図の上位2頭は、%d鞍中%d鞍でどちらかが3着以内。</div></div>' % (
-            len(z), sum(x['o1'] for x in z), '%d頭中%d頭' % (len(an), sum(y[2] <= 3 for y in an)) if an else '札なし',
-            len(z), sum(x['pace'] == (M['pace'][x['R']] or '???x')[3] for x in z), len(z), sum(x['hit'] > 0 for x in z)))
+        k = len(z); ok = sum(x['pace'] == (M['pace'][x['R']] or '???x')[3] for x in z); one = {x['pace'] for x in z}
+        b.append('<div class="ng"><div class="gp"><b>外したこと</b><br>図の「逃げ馬」は<b>%d鞍中%d鞍で外れ</b>。穴の札は<b>%s</b>。ペースの帯は<b>%d鞍で外れ</b>%s。<br>直線の図の上位2頭は、どちらかが3着以内 %d鞍・<b>2頭とも来たのは%d鞍</b>・2頭とも来なかった %d鞍。</div></div>' % (
+            k, k - sum(x['o1'] for x in z), '%d頭中%d頭が着外' % (len(an), sum(y[2] > 3 for y in an)) if an else '札なし', k - ok,
+            '（全鞍「%s」と書いていた）' % {'H': 'ハイ', 'M': 'ミドル', 'S': 'スロー'}.get(min(one), '') if len(one) == 1 else '', sum(x['hit'] > 0 for x in z), sum(x['hit'] == 2 for x in z), sum(x['hit'] == 0 for x in z)))
     b.append('<div class="note"><div class="gp">この日%d鞍だけの数字です。馬場は日で動きます。</div></div>' % n)
     open(D + '/baba.html', 'w').write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>馬場感</title><style>%s</style></head><body>%s</body></html>' % (css, ''.join(b)))
     save(D + '/baba_job.json', [{'html': D + '/baba.html', 'png': D + '/baba.png'}])

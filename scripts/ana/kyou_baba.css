@@ -30,3 +30,9 @@
 .ul li{padding-left:24px;position:relative}
 .ul li:before{content:"→";position:absolute;left:0;color:var(--acc);font-weight:900}
 .ul b{color:#fff}
+
+/* 2026-12-23 見直し役の指摘。スマホで読める大きさに */
+.gp,.ul{font-size:20px}.gh{font-size:23px}.lead{font-size:25px}.box{padding:18px 20px}
+.row{grid-template-columns:118px 1fr 118px}.row .lb{font-size:19px}.row .pc{font-size:25px;line-height:1.1}
+.row .pc i{display:block;background:none;font-style:normal;font-size:16px;color:#a9a9b6;font-weight:700}
+.huge .t{font-size:19px;line-height:1.5}
