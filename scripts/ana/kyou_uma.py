@@ -67,7 +67,8 @@ def toru(D, card, base, Rs):
             if h['name'] not in ids: bad.append('%dR%s 馬ページが無い' % (R, K.mb(h['ub']))); continue
             s = syutuba.get(URL + ids[h['name']]); time.sleep(1.2); z = yomu(s)
             m = z['回り別']; n = sum(v[4] for v in m.values())
-            if h['name'] not in s or not z['合計'] or n != z['合計'][4]:
+            if h['name'] in s and not z['合計'] and not h['past']: continue      # 新馬。成績の表がまだ無い
+            if h['name'] not in s or not z['合計'] or abs(n - z['合計'][4]) > 1:      # 中止などで1走ずれることがある
                 bad.append('%dR%s 読めない（回り別の合計%s 対 生涯%s）' % (R, K.mb(h['ub']), n, z['合計'])); continue
             U['%d-%s' % (R, h['name'])] = z
     with ThreadPoolExecutor(2) as ex: list(ex.map(race, Rs))
