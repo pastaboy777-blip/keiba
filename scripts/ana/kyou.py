@@ -542,6 +542,7 @@ def kekka(a):
     Z = {R: (zu_read('%s/zu/a%d.html' % (D, R)), zu_read('%s/zu/b%d.html' % (D, R))) for R in res if os.path.exists('%s/zu/b%d.html' % (D, R))}
     M = matome(res, Z, load(D + '/cyokyo.json'))
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
+    mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
     md = hyo(M, res, Z, ymd, ven, bb, mada)
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
@@ -663,7 +664,7 @@ def baba_png(D, M, ymd, ven, bb, n):
     ys = sorted(M['pay'].values()); hi = max(M['pay'], key=M['pay'].get) if ys else 0; pc = [p[3] for p in M['pace'].values() if p]
     b = ['<div class="head"><div class="kicker">%s — %s　%d鞍「%s」</div><h1>馬場感</h1><div class="lead">ひとことで言うと <span>「%s」</span></div></div>' % (dt.strftime('%Y.%m.%d ') + dt.strftime('%a').upper(), ven, n, '→'.join(bb), kt),
          '<div class="gsec"><div class="gh"><em>1</em>4コーナーの位置と、3着以内に来た割合</div><div class="box">' + ''.join(bar(l, x) for l, x in zip(('前2割', '前より', 'まん中', '後ろより', '後ろ2割'), c4)) +
-         '<div class="gp">後ろ4割にいた<b>%d頭のうち、3着以内は%d頭</b>。勝ち馬は<b>%d頭中%d頭が4コーナー先頭</b>、うち最初から先頭だったのは<b>%d頭</b>。</div></div></div>' % (ush[1], ush[0], len(wn), nn, sum(w['b4'] == 1 and w['c1'] == 0 for w in wn)),
+         '<div class="gp">後ろ4割にいた<b>%d頭のうち、3着以内は%d頭</b>。勝ち馬は<b>%d頭中%d頭が4コーナー先頭</b>、うち最初の角でも先頭だったのは<b>%d頭</b>。</div></div></div>' % (ush[1], ush[0], len(wn), nn, sum(w['b4'] == 1 and w['c1'] == 0 for w in wn)),
          '<div class="gsec"><div class="gh"><em>2</em>位置と終い</div><div class="two"><div class="box"><div class="huge"><div class="num">%d/%d</div><div class="t">が3着以内（来た／いた）<br>4コーナーで前2割＋終いも速かった馬</div></div></div><div class="box"><div class="huge"><div class="num c">%d/%d</div><div class="t">が3着以内（来た／いた）<br>前2割にいなくて、終いも速くなかった馬</div></div></div></div><div class="gp">終いは<b>この日の結果の上がり3位以内</b>。発走前には分からない。</div></div>' % (*ce['前×上がり3位内'], *ce['前以外×4位以下']),
          '<div class="gsec"><div class="gh"><em>3</em>最初の角 → 4コーナーの動きと、3着以内に来た割合</div><div class="box">' + ''.join(bar(k, mi[k]) for k in mi) + '</div></div>',
          '<div class="gsec"><div class="gh"><em>4</em>この日の決着</div><ul class="ul"><li><b>1番人気は%d勝</b>、3着以内は%d鞍中%d鞍</li>' % (M['fav']['勝'], M['fav']['鞍'], M['fav']['3内']) +
@@ -672,9 +673,9 @@ def baba_png(D, M, ymd, ven, bb, n):
     if M['zu']:
         z = M['zu']; an = [y for x in z for y in x['ana']]
         k = len(z); ok = sum(x['pace'] == (M['pace'][x['R']] or '???x')[3] for x in z); one = {x['pace'] for x in z}
-        b.append('<div class="ng"><div class="gp"><b>外したこと</b><br>図の「逃げ馬」は<b>%d鞍中%d鞍で外れ</b>。穴の札は<b>%s</b>。ペースの帯は<b>%d鞍で外れ</b>%s。<br>直線の図の上位2頭は、どちらかが3着以内 %d鞍・<b>2頭とも来たのは%d鞍</b>・2頭とも来なかった %d鞍。</div></div>' % (
-            k, k - sum(x['o1'] for x in z), '%d頭中%d頭が着外' % (len(an), sum(y[2] > 3 for y in an)) if an else '札なし', k - ok,
-            '（全鞍「%s」と書いていた）' % {'H': 'ハイ', 'M': 'ミドル', 'S': 'スロー'}.get(min(one), '') if len(one) == 1 else '', sum(x['hit'] > 0 for x in z), sum(x['hit'] == 2 for x in z), sum(x['hit'] == 0 for x in z)))
+        b.append('<div class="ng"><div class="gp"><b>外したこと</b><br>図の「逃げ馬」は<b>%d鞍中%d鞍で外れ</b>。穴の札は<b>%s</b>。ペースの帯は<b>%d鞍で外れ</b>%s。<br>直線の図の上位2頭は、<b>%d鞍中%d鞍でどちらかが3着以内</b>（うち2頭とも来たのは%d鞍）。%d鞍は2頭とも来なかった。%s</div></div>' % (
+            k, k - sum(x['o1'] for x in z), '%d頭中%d頭が着外' % (len(an), sum(y[2] > 3 for y in an)) if an else '1頭も付けていない', k - ok,
+            '（全鞍「%s」と書いていた）' % {'H': 'ハイ', 'M': 'ミドル', 'S': 'スロー'}.get(min(one), '') if len(one) == 1 else '', k, sum(x['hit'] > 0 for x in z), sum(x['hit'] == 2 for x in z), sum(x['hit'] == 0 for x in z), '<br>図を描いていない%d鞍（新馬戦など）は入れていない。' % (n - k) if n > k else ''))
     b.append('<div class="note"><div class="gp">この日%d鞍だけの数字です。馬場は日で動きます。</div></div>' % n)
     open(D + '/baba.html', 'w').write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>馬場感</title><style>%s</style></head><body>%s</body></html>' % (css, ''.join(b)))
     save(D + '/baba_job.json', [{'html': D + '/baba.html', 'png': D + '/baba.png'}])
