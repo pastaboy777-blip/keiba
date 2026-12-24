@@ -1935,6 +1935,9 @@ def main():
     CHOKU = '--chokusen' in a
     # ★ 2026-11-17 に足した4つ（上の OBI の★★）。付けなければ出力は変わらない。
     OBI = '--obi' in a
+    if '--gap' in a:         # 同じ段に置く間隔を広げる（既定136px）。隣の馬の札や名前が重なった鞍だけに使う
+        global GAP
+        GAP = int(a[a.index('--gap') + 1])
     TAG_OLD = '--tag-old' in a   # ルール96 の札の箱・帯の名前の重なり直しを止める
     OBI_NONAME = '--obi-noname' in a or '--namae-only' in a   # 帯の名前を出さない（ルール98）
     NIGE = '--nige' in a
