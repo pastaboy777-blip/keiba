@@ -85,7 +85,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 NANKAN = {'大井', '川崎', '船橋', '浦和'}
-SIX = {('川崎', 2000), ('川崎', 2100), ('大井', 2400), ('船橋', 2200), ('船橋', 2400)}
+SIX = {('川崎', 2000), ('川崎', 2100), ('大井', 2400), ('大井', 2600), ('船橋', 2200), ('船橋', 2400)}
 OLD_FLAGS = {
     'funa-old': ('VEN_OLD', True), 'kinsei-old': ('KINSEI_OLD', True),
     'other-old': ('OTHER_OLD', True), 'pz-old': ('PZ_OLD', True),
