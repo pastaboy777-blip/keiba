@@ -75,6 +75,15 @@ class Ato(unittest.TestCase):
         self.assertEqual(kyou.ato_bun({'ato': [], 'zu': []}), '')
 
 
+class Kyusha(unittest.TestCase):
+    def test_頼まれた厩舎だけを期限まで挙げる(self):
+        w = {'場': '大井', 'まで': '20261231', '厩舎': ['松浦裕之', '朝倉実']}
+        c = {'1': {'horses': [{'ub': 7, 'name': 'ア', 'tr': '松浦裕'}, {'ub': 8, 'name': 'イ', 'tr': '松浦聡'}]}}
+        o = kyou.kyusha(c, '20261228', '大井', w)
+        self.assertEqual(o[-2:], ['- 松浦裕之: 1R⑦ア', '- 朝倉実: なし'])
+        self.assertEqual(kyou.kyusha(c, '20270101', '大井', w), []); self.assertEqual(kyou.kyusha(c, '20261228', '浦和', w), [])
+
+
 class Maru(unittest.TestCase):
     def test_oi(self):
         h = lambda u, *f: {'ub': u, 'fuda': list(f)}

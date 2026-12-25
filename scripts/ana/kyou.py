@@ -449,6 +449,16 @@ def pos1(card, R, ven):
                   if r.get('pos') is not None)
 
 
+def kyusha(card, ymd, ven, w):
+    """知らせてと頼まれた厩舎の馬（notes/live/chui_kyusha.json）。出馬表の名前は3文字で切れている。期限を過ぎたら出さない。"""
+    if not w or ven != w['場'] or ymd > w['まで']: return []
+    out = []
+    for k in w['厩舎']:
+        z = ['%sR%s%s%s' % (R, mb(h['ub']), h['name'], '(%s人)' % h['nin'] if h.get('nin') else '') for R, v in card.items() for h in v['horses'] if (h.get('tr') or '').strip() == k[:3]]
+        out.append('- %s: %s' % (k, ' '.join(z) or 'なし'))
+    return ['', '**要注意の厩舎**（%s/%sまで知らせる約束）' % (w['まで'][4:6], w['まで'][6:])] + out
+
+
 def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
     o = ['# %s/%s %s　馬場 %s　カード %s' % (ymd[4:6], ymd[6:], ven,
          ('「%s」' % S['baba'] + ('（%dRの結果）' % bR if bR else '')) if S.get('baba') else '未発表', S.get('card_at') or '保存ぶん'), '']
@@ -478,6 +488,7 @@ def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
     if isinstance(cy, str): o += ['', '調教: ' + cy]
     elif cy: o += ['', '調教: %d頭ぶん保存（cyokyo.json）。↗ ' % sum(map(len, cy.values())) +
                    ' '.join('%sR%s' % (R, ''.join(mb(int(u)) for u, z in v.items() if z['ya'] == '↗')) for R, v in cy.items() if any(z['ya'] == '↗' for z in v.values()))]
+    o += kyusha(card, ymd, ven, load(REPO + '/notes/live/chui_kyusha.json'))
     if warn: o += ['', '点検で気づいたこと'] + ['- ' + x for x in warn]
     return '\n'.join(o)
 
