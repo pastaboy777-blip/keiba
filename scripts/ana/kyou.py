@@ -518,6 +518,19 @@ def rows(res):
     return out
 
 
+def ato(Rs, start, made):
+    """発走より後に作った図の鞍。予想として出していないので、答え合わせで断る（2026-12-25 浦和6〜8R）。"""
+    return [R for R in Rs if start.get(R) and made[R] > start[R]]
+
+
+def ato_bun(M):
+    if not M.get('ato'): return ''
+    z = [x for x in M['zu'] if x['R'] not in M['ato']]; an = [y for x in z for y in x['ana']]
+    t = '%sRの図は発走後に作ったもの。' % '・'.join(map(str, M['ato']))
+    if not z: return t + '発走前に作った図は無い。'
+    return t + 'のぞくと、上位2頭のどちらかが来たのは%d鞍中%d鞍' % (len(z), sum(x['hit'] > 0 for x in z)) + ('、穴の札は%d頭中%d頭が着外。' % (len(an), sum(y[2] > 3 for y in an)) if an else '。')
+
+
 def kekka(a):
     ymd = opt(a, '--date'); ven = opt(a, '--ven')
     if '--saved' in a:
@@ -541,6 +554,8 @@ def kekka(a):
     if not res: die('読める結果がまだありません: ' + ' '.join('%dR%s' % (R, '/'.join(x)) for R, x in mada.items()))
     Z = {R: (zu_read('%s/zu/a%d.html' % (D, R)), zu_read('%s/zu/b%d.html' % (D, R))) for R in res if os.path.exists('%s/zu/b%d.html' % (D, R))}
     M = matome(res, Z, load(D + '/cyokyo.json'))
+    M['ato'] = ato([R for R in Z], {R: start_at(ymd, card[str(R)]['start']) for R in Z if str(R) in card},
+                   {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
     md = hyo(M, res, Z, ymd, ven, bb, mada)
@@ -631,6 +646,7 @@ def hyo(M, res, Z, ymd, ven, bb, mada):
               '| ペースの帯 | %d/%d（帯 %s） |' % (sum(x['pace'] == (M['pace'][x['R']] or '???x')[3] for x in z), k, ' '.join('%d%s' % (x['R'], x['pace']) for x in z)), '',
               '| 図の順位 | 1番目 | 2番目 | 3-6番目 | 7番目以降 |', '|---|---|---|---|---|']
         o += ['| %s | %s |' % (nm, ' | '.join(pct(*M['jun'][nm].get(q, (0, 0))) for q in ('1番目', '2番目', '3-6番目', '7番目以降'))) for nm in ('1枚目', '直線')]
+        if ato_bun(M): o += ['', '★ ' + ato_bun(M)]
         ms = sorted([x for x in z if not x['hit']] + [x for x in z if x['hit'] and M['pay'].get(x['R'], 0) == max(M['pay'].values(), default=-1)], key=lambda x: -M['pay'].get(x['R'], 0))
         if ms:
             o += ['', '外した鞍と、いちばん荒れた鞍']
@@ -675,7 +691,7 @@ def baba_png(D, M, ymd, ven, bb, n):
         k = len(z); ok = sum(x['pace'] == (M['pace'][x['R']] or '???x')[3] for x in z); one = {x['pace'] for x in z}
         b.append('<div class="ng"><div class="gp"><b>外したこと</b><br>図の「逃げ馬」は<b>%d鞍中%d鞍で外れ</b>。穴の札は<b>%s</b>。ペースの帯は<b>%d鞍で外れ</b>%s。<br>直線の図の上位2頭は、<b>%d鞍中%d鞍でどちらかが3着以内</b>（うち2頭とも来たのは%d鞍）。%d鞍は2頭とも来なかった。%s</div></div>' % (
             k, k - sum(x['o1'] for x in z), '%d頭中%d頭が着外' % (len(an), sum(y[2] > 3 for y in an)) if an else '1頭も付けていない', k - ok,
-            '（全鞍「%s」と書いていた）' % {'H': 'ハイ', 'M': 'ミドル', 'S': 'スロー'}.get(min(one), '') if len(one) == 1 else '', k, sum(x['hit'] > 0 for x in z), sum(x['hit'] == 2 for x in z), sum(x['hit'] == 0 for x in z), '<br>図を描いていない%d鞍（新馬戦など）は入れていない。' % (n - k) if n > k else ''))
+            '（全鞍「%s」と書いていた）' % {'H': 'ハイ', 'M': 'ミドル', 'S': 'スロー'}.get(min(one), '') if len(one) == 1 else '', k, sum(x['hit'] > 0 for x in z), sum(x['hit'] == 2 for x in z), sum(x['hit'] == 0 for x in z), ('<br>図を描いていない%d鞍（新馬戦など）は入れていない。' % (n - k) if n > k else '') + ('<br>' + ato_bun(M) if ato_bun(M) else '')))
     b.append('<div class="note"><div class="gp">この日%d鞍だけの数字です。馬場は日で動きます。</div></div>' % n)
     open(D + '/baba.html', 'w').write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>馬場感</title><style>%s</style></head><body>%s</body></html>' % (css, ''.join(b)))
     save(D + '/baba_job.json', [{'html': D + '/baba.html', 'png': D + '/baba.png'}])

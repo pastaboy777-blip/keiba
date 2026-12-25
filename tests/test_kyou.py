@@ -66,6 +66,15 @@ class Zu(unittest.TestCase):
                     self.assertTrue(any('向き' in x for x in kowa), kowa)
 
 
+class Ato(unittest.TestCase):
+    def test_発走後に作った図だけを挙げる(self):
+        t = lambda hm: kyou.start_at('20261225', hm)
+        self.assertEqual(kyou.ato([6, 9, 10], {6: t('14:43'), 9: t('16:25'), 10: t('17:00')}, {6: t('16:51'), 9: t('04:00'), 10: t('16:51')}), [6])
+        M = {'ato': [6], 'zu': [{'R': 6, 'hit': 1, 'ana': []}, {'R': 9, 'hit': 0, 'ana': [(1, 7, 5)]}]}
+        self.assertIn('1鞍中0鞍', kyou.ato_bun(M)); self.assertIn('1頭中1頭が着外', kyou.ato_bun(M))
+        self.assertEqual(kyou.ato_bun({'ato': [], 'zu': []}), '')
+
+
 class Maru(unittest.TestCase):
     def test_oi(self):
         h = lambda u, *f: {'ub': u, 'fuda': list(f)}
