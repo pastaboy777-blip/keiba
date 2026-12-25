@@ -59,7 +59,7 @@ def yomi(e, date, place, title, *, nomi=None, marks_note, sagenai_nashi, koushin
     na = lambda us: "、".join("%s%s" % (maru(u), nm[u]) for u in us) or "なし"  # noqa: E731
     o = ["**文章はこの表からだけ書く。図の左右を目で読まない。**", "",
          "# %s（%s %s%dm・%d頭）" % (title, date, e["surface"], e["dist"], n), "",
-         "- %s（馬場 %s。元データの更新 %s）" % (e["jiten"], e["baba"] or "-", koushin)]
+         "- %s（馬場 %s。元データの更新 %s）" % (e["jiten"], (e["baba"] or "-") + ("（仮・前開催日のもの）" if e.get("kari") else ""), koushin)]
     pace = "%s想定" % e["pace"] + ("・確度 %s" % e["conf"] if e.get("conf") else "")
     if e.get("est"):
         t = e["est"]
@@ -119,6 +119,7 @@ def one_place(p, races, a, st, names, marks, work, out) -> list:
         circ += ["--circle-each"] if marks.get("circle_each") else []
         note = "marks_%s.json。" % ymd + ("図に丸あり" if a.maru else "図に丸は描いていない")
     base = [sys.executable, ROOT / "scripts/jra_tenkai_zu.py", "--day", a.date, "--place", p, "--pace-data", allp] + st["zu_args"]
+    base += ["--baba-kari"] if st.get("kari") else []
     base += [] if "--yon" in base else ["--yon", "all"]
     base += [] if "--nankan" in base else ["--nankan"]
     base += ["--tate"] + ((circ + ["--aite-label", "相手"]) if a.kaku_maru else [])
@@ -168,7 +169,7 @@ def one_place(p, races, a, st, names, marks, work, out) -> list:
         for dst in made[r]:
             im = Image.open(work / dst.name).convert("RGB")
             im.resize((HABA, round(im.height * HABA / im.width)), Image.LANCZOS).save(dst, optimize=True)
-        e = dict(main[1][str(r)])
+        e = dict(main[1][str(r)], kari=bool(st.get("kari")))
         if not a.kaku_maru and marks:   # 丸を描かない図でも、読み下しには marks の赤白を書く
             for key, src in (("aka", "circle"), ("shiro", "circle2")):
                 e[key] = next((sorted(int(x) for x in q.split(":")[1].split(",") if x)
@@ -207,11 +208,13 @@ def main() -> None:
         if not p.exists():
             ap.error(f"{p} がありません。先に jra_morning.py --date {a.date} を回してください")
     places = json.loads((DATA / f"morning_{ymd}.json").read_text(encoding="utf-8"))["places"]
-    names = {}
+    names, shougai = {}, set()   # 障害は展開図を作らない
     for ln in (DATA / f"shutuba_{ymd}.jsonl").read_text(encoding="utf-8").splitlines():
         if ln.strip():
             d = json.loads(ln)
             names[(d["place"], int(d["race_id"][-2:]))] = d["name"]
+            if d.get("surface") not in ("芝", "ダ"):
+                shougai.add((d["place"], int(d["race_id"][-2:])))
     want: dict[str, list[int]] = {}
     if a.kura:
         for k in a.kura:
@@ -226,6 +229,12 @@ def main() -> None:
             rs = [r for r in (10, 11, 12) if (p, r) in names]
             if rs:
                 want[p] = rs
+    for p in list(want):
+        for r in [r for r in want[p] if (p, r) in shougai]:
+            print(f"{p}{r}R は障害戦なので展開図なし（飛ばした）")
+            want[p].remove(r)
+        if not want[p]:
+            del want[p]
     if not want:
         ap.error("出す鞍がありません(出馬表に10〜12Rが無い)")
     if (a.aka or a.shiro) and sum(map(len, want.values())) != 1:

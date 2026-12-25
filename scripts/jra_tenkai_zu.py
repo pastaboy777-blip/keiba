@@ -1150,6 +1150,7 @@ def jiten_html() -> str:
     return '<div class="knote" style="margin:4px 16px 8px">%s</div>' % H.escape(t)
 
 
+BABA_KARI = ""   # --baba-kari: 見出しの馬場のうしろに付ける字（発表前に前の開催日の馬場を借りているとき）
 MIYASUSA_NASHI = False   # --miyasusa-nashi: 2026-12-22 の見やすさの直し4つを元に戻す
 # (1)盤面の左端の字を横書きの「内」「外」に (2)中身が空の「過去の回」を出さない (3)逃げ馬と盤面の先頭が違うとき「（②も並ぶ）」
 # (4)今日の内外が6頭未満なら「偏りなし」と言い切らず「○鞍だけなので参考」
@@ -2094,7 +2095,7 @@ def nankan_head(fc, rows, rk, baba) -> str:
     if date:
         y, m, d = date.split("-")
         kick = "%s.%s.%s %s — %s／馬場 %s" % (y, m, d, WEEK[dt.date(int(y), int(m), int(d)).weekday()],
-                                           globals().get("_CUR_PLACE") or "", baba or "-")
+                                           globals().get("_CUR_PLACE") or "", (baba or "-") + BABA_KARI)
     r1, r4, band = nk_ranks(rows)
     hn = sorted([r for r in rows if r.get("hana") is not None], key=lambda r: -r["hana"])
     nige = ('<span class="nkh">%s%s</span>' % (circ(hn[0]["ub"]), nm[hn[0]["ub"]])) if hn else "—"
@@ -2825,12 +2826,14 @@ def main() -> None:
     ap.add_argument("--dump-ichi", help="盤面に描いた値(向き・前から何番目・内から何段目・札・ペースなど)を鞍ごとに JSON で書き出す。"
                     "HTML は変わらない(scripts/jra_dasu.py の読み下しに使う)")
     ap.add_argument("--kb-debug", action="store_true", help="厩舎の話の札を、鞍ごとに「馬番: 札 ← 拾った語」で出す")
+    ap.add_argument("--baba-kari", action="store_true", help="見出しの馬場に「（仮・前開催日）」と付ける(付けなければ前のとおり)")
     ap.add_argument("--dirt-pace-nashi", action="store_true",
                     help="中山・中京・阪神のダートのペース想定を0.3秒遅くしない(2026-12-22 までの形)")
     ap.add_argument("--miyasusa-nashi", action="store_true",
                     help="2026-12-22 の見やすさの直し(盤面の端の内・外の字／空の過去の回／逃げ馬の「も並ぶ」／少ない鞍の「参考」)を元に戻す")
     a = ap.parse_args()
-    global MIYASUSA_NASHI, DIRT_PACE
+    global MIYASUSA_NASHI, DIRT_PACE, BABA_KARI
+    BABA_KARI = "（仮・前開催日）" if a.baba_kari else ""
     if a.dirt_pace_nashi:
         DIRT_PACE = 0.0
     MIYASUSA_NASHI = a.miyasusa_nashi

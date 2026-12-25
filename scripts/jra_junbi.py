@@ -260,6 +260,9 @@ def parse_baba(s: str) -> dict[str, str]:
     return out
 
 
+KARI: dict[str, bool] = {}
+
+
 def baba_kimeru(a, places: list[str], kyou: bool) -> tuple[dict, dict, list[str]]:
     """場ごとの芝・ダの馬場と、その根拠の行。kyou なら今日の終わった鞍の馬場を先に見る。"""
     races = read_jsonl(RACES)
@@ -267,6 +270,7 @@ def baba_kimeru(a, places: list[str], kyou: bool) -> tuple[dict, dict, list[str]
     asa_p = JRA / f"morning_{a.ymd}.json"
     asa = json.loads(asa_p.read_text(encoding="utf-8")).get("places", {}) if asa_p.exists() and kyou else {}
     bt, bd, why = {}, {}, []
+    KARI.clear()
     for p in places:
         ima = {d["surface"]: d for d in sorted(races, key=lambda d: d["race_id"])
                if kyou and d["date"] == a.date and d["place"] == p and lap_ari(d)}
@@ -284,6 +288,8 @@ def baba_kimeru(a, places: list[str], kyou: bool) -> tuple[dict, dict, list[str]
             else:
                 r[sf] = ("良", f"仮: {KARI_NISSU}日以内の開催なし")
         bt[p], bd[p] = r["芝"][0], r["ダ"][0]
+        # どちらかでも前の開催日から借りた馬場なら、図の見出しに「仮」と出す(前に仮で作ったままのときも)
+        KARI[p] = any(v[1].startswith("仮:") or (v[1] == "前に作ったときのまま" and asa.get(p, {}).get("kari")) for v in r.values())
         why.append(f"{p} 芝{BABA[bt[p]]}（{r['芝'][1]}）・ダ{BABA[bd[p]]}（{r['ダ'][1]}）")
     return bt, bd, why
 
@@ -329,6 +335,12 @@ def zu_to_nerai(a, sh: list[dict], kyou: bool) -> list[str]:
                "--baba-dirt", ",".join(f"{p}={v}" for p, v in bd.items())], lp)
     if rc:
         raise Tomeru(2, f"展開図・狙いで止まった(記録 {lp.relative_to(ROOT)})。同じコマンドで続きから")
+    mp = JRA / f"morning_{a.ymd}.json"
+    m = json.loads(mp.read_text(encoding="utf-8"))
+    for p, k in KARI.items():
+        if p in m["places"]:
+            m["places"][p]["kari"] = k
+    mp.write_text(json.dumps(m, ensure_ascii=False, indent=1), encoding="utf-8")
     return why
 
 
