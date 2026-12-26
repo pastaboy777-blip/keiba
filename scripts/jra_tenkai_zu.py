@@ -2183,11 +2183,14 @@ def kawa_memo(fc, rows, rk, dist, surface) -> str:
         out.append("ハナ候補は%s" % "".join(circ(r["ub"]) for r in hn[:3]))
     ups = [r for r in rows if r.get("gain") is not None and r["gain"] >= 0.20]
     for r in sorted(ups, key=lambda r: -r["gain"])[:2]:
+        if not MIYASUSA_NASHI and (r.get("pos") or 0) <= (r.get(k) or 0):   # 近走の癖はあるが、今回の並びでは前へ出ない
+            out.append("%s%sは近走、道中で位置を上げることが多い" % (circ(r["ub"]), H.escape(r["name"])))
+            continue
         out.append("%s%sは%s%.2fから4コーナー%.2fまで押し上げる型"
                    % (circ(r["ub"]), H.escape(r["name"]), c1, 1 - (r.get(k) or 0), 1 - (r.get("pos") or 0)))
     top = sorted((u for u, v in rk.items() if v <= 2), key=lambda u: rk[u])
     if top:
-        out.append("終い一番手は%s" % "".join(circ(u) for u in top))
+        out.append(("終い一番手は%s" if MIYASUSA_NASHI or len(top) < 2 else "上がりは%sの順に速い予想") % "".join(circ(u) for u in top))
     nodata = [r for r in rows if r.get(k) is None and not r.get("jnashi")]
     if nodata:
         out.append("%sは過去走が無く材料が薄い" % "".join(circ(r["ub"]) for r in nodata))
