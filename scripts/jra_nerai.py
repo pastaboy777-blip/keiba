@@ -21,6 +21,7 @@
          赤でない馬の上がり最上位を白の先頭に必ず入れる(CLAUDE.md 自己改善。2026-12-01〜 東京・京都も。--juushou-old で外す)
     内回り/外回り(中山・阪神・新潟)は理由の欄に書くだけで、選び方は変えない
     東京ダの決まり(4角1〜up番手)は東京だけ。上がりは東京・京都と同じく展開図の予想の上がり順位
+  東京・京都以外は、赤でない馬の予想上がり最上位を白の先頭に入れる(2026-12-27〜。頭数は変えない。--agari-shiro-nashi で外す)
   白は3頭まで。材料なしの馬(過去走なし・条件の材料なし)は、白に空きがあれば白に入れ、入らなければ「切らず枠外」と理由に書く。
   新馬戦(全頭材料なし)は見送り。
   京都芝の内回り/外回りは、JRA公式の各鞍のページの「芝・右 外」表記で決める(3秒間隔。結果は data/jra/course_YYYYMMDD.json に残す)。
@@ -300,7 +301,7 @@ def course_grade(place: str, ymd: str, races: list[dict], grade_only: bool = Fal
 
 # ---- 選び方(旧 pick.py) ----------------------------------------------------------------------
 def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grade: str = "", lab: str = "",
-         oginai: bool = True, juushou_tk: bool = True) -> dict:
+         oginai: bool = True, juushou_tk: bool = True, agari_shiro: bool = True) -> dict:
     rno, sf, n, nk = int(r["rno"]), r["surface"], r["n"], r["n_known"]
     hs = [h for h in r["horses"] if h["ub"] not in drop]
     kn = [h for h in hs if h["o4"]]
@@ -372,6 +373,14 @@ def pick(place: str, r: dict, soto: bool | None, old: bool, drop: set[int], grad
         white += nashi
     if nashi and not set(nashi) <= set(white):
         why += f"／材料なし{''.join(M[u] for u in nashi)}は切らず枠外"
+    if agari_shiro and place not in RULE_PLACES and (red or white):   # 2026-12-27〜: 赤でない馬の予想上がり最上位を白の先頭に。頭数は変えず、入る分だけ白の最後の馬が抜ける
+        us = sorted([h for h in kn if h["ag"] and h["ub"] not in red and h["ub"] not in nashi], key=ag)
+        if us and us[0]["ub"] not in white[:1]:
+            u, mae = us[0]["ub"], white
+            white = ([u] + [x for x in white if x != u])[:max(1, len(white))]
+            if u not in mae:
+                nuke = [x for x in mae if x not in white]
+                why += f"／上がり最上位{M[u]}を白に" + (f"({''.join(M[x] for x in nuke)}と入れ替え)" if nuke else "")
     return dict(r=rno, k=f"{sf}{r['dist']}", red=red, white=white, why=why, nige=nige, sento=sento)
 
 
@@ -598,6 +607,8 @@ def main() -> None:
     ap.add_argument("--kankaku-nashi", action="store_true",
                     help="理由の欄に赤白の馬の間隔・増減・斤量(180日超は「休み明け」)を書かない(2026-12-12 より前の形)。"
                          "図の「休み明け」の札も出さない(jra_tenkai_zu.py --kankaku-nashi)")
+    ap.add_argument("--agari-shiro-nashi", action="store_true",
+                    help="赤でない馬の予想上がり最上位を白の先頭に入れない(2026-12-27 より前の選び方)")
     ap.add_argument("--grade-zentai", action="store_true",
                     help="グレードをページ全体の最初のグレード画像から取る(2026-12-05 より前の動き。過去走欄の重賞を拾う)。"
                          "キャッシュ data/jra/grade_YYYYMMDD.json があるとそちらが使われる")
@@ -638,7 +649,7 @@ def main() -> None:
             for r in sorted(rows, key=lambda r: int(r["rno"])):
                 rno = int(r["rno"])
                 x = pick(p, r, soto.get(rno), a.nige_shiro, drop.get((p, rno), set()), grade.get(rno, ""), lab.get(rno, ""),
-                         oginai=not a.no_oginai, juushou_tk=not a.juushou_old)
+                         oginai=not a.no_oginai, juushou_tk=not a.juushou_old, agari_shiro=not a.agari_shiro_nashi)
                 if a.maenokori:
                     x = maenokori(a.date, p, r, x, grade.get(rno, ""))
                 key, cur = str(rno), races.get(str(rno), {})

@@ -13,3 +13,4 @@ description: その日の結果と予想の照らし合わせ。「今日の結�
 
 ## 見張り（2026-12-23〜）
 中山・中京・阪神のダートがある日は `jra_tairetsu_hyoka.py --day D --han ima dirt-pace-nashi` でペース帯の当たりを並べ、1行書く。2日続けて `dirt-pace-nashi` のほうが良ければ、+0.3秒をやめる。
+白の選び方（2026-12-27〜、上がり最上位を先頭に）: `jra_nerai.py --date D --marks <写し> --agari-shiro-nashi` の白と、3着内の頭数を並べて1行書く。2日続けて前の選び方のほうが多ければ戻す。
