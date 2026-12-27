@@ -71,6 +71,21 @@ def saki_ok(p, muki):
     return not x or x.get(ord(m.group(1)) - 0x245F, -9999) >= max(x.values()) - 2
 
 
+def obi_ok(p, muki):
+    """帯の名前の頭数と、その色の所にいる馬の数が合うか（ルール142）。帯の無い図は見ない。"""
+    s = open(p, encoding='utf8').read()
+    n = [int(x) for x in re.findall(r'(?:前|中)の帯\u3000(\d+)頭', s)][:2]
+    b = sorted(float(x) for x in re.findall(r'class="obiL" style="left:(-?[\d.]+)px', s))[:2]
+    xs = [float(x) for x in re.findall(r'class="horse[^"]*" style="left:(-?[\d.]+)px', s)]
+    if len(n) < 2 or len(b) < 2 or not xs:
+        return True
+    if muki[0] == 'R':
+        xs, b = [-x for x in xs], sorted(-x for x in b)
+    # 7 は馬の絵の中心。境目の2頭がほぼ並ぶ鞍があるので、線の前後4pxはどちらに数えてもよい
+    kazu = lambda lim: sum(x + 7 <= lim for x in xs)
+    return all(kazu(t - 4) <= m <= kazu(t + 4) for t, m in zip(b, (n[0], n[0] + n[1])))
+
+
 def check(d, ven, rr, namae=False, card=None):
     ng, ok = [], 0
     for R in rr:
@@ -116,6 +131,8 @@ def check(d, ven, rr, namae=False, card=None):
                     ng.append(w + ' 馬名だけの図に残っている: ' + '・'.join(left))
             elif k == '1start' and not saki_ok(hp, muki):
                 ng.append(w + ' 「逃げ馬」の行と、図のいちばん前の馬が違う')
+            elif not obi_ok(hp, muki):
+                ng.append(w + ' 帯の頭数と、色の所にいる馬の数が違う')
             elif 'の帯' not in vis or ('逃げ馬' if k == '1start' else '上がり') not in vis:
                 ng.append(w + ' いつもの形（ルール85）の行が無い')
             ok += len(ng) == n0

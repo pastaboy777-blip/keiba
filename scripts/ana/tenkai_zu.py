@@ -1649,6 +1649,9 @@ def place(rows):
     return shima(out, max(1, len(lanes)))
 
 
+OBI_Z = 7
+
+
 def obi(cells, left_front, label=True, old=False):
     """図を前から3等分して帯を敷く（--obi・2026-11-17）。
 
@@ -1663,9 +1666,11 @@ def obi(cells, left_front, label=True, old=False):
     n2 = sum(1 for i in range(n) if n / 3 <= i < 2 * n / 3)
     if n1 < 1 or n2 < 1 or n1 + n2 >= n:
         return ''
-    # 馬の絵の幅ぶん(52px)ずらして中心で比べる
-    b1 = (xs[n1 - 1] + xs[n1]) / 2 + (52 if left_front else -52)
-    b2 = (xs[n1 + n2 - 1] + xs[n1 + n2]) / 2 + (52 if left_front else -52)
+    # 馬の絵の中心に合わせてずらす。x はもう馬のまん中なので 7px（馬番の丸のぶん）で足りる。
+    # ★ 前は 52px で、境目が後ろへ寄って「前の帯 5頭」に7頭入って見えた（ルール142）。戻す口 `--obi-zure-old`
+    z = OBI_Z if left_front else -OBI_Z
+    b1 = (xs[n1 - 1] + xs[n1]) / 2 + z
+    b2 = (xs[n1 + n2 - 1] + xs[n1 + n2]) / 2 + z
     if left_front:
         seg = [('a', 0, b1, '前の帯　%d頭' % n1), ('b', b1, b2, '中の帯　%d頭' % n2),
                ('c', b2, None, '後ろの帯')]
@@ -1958,7 +1963,9 @@ def main():
     KYORI = '--no-kyori' not in a     # ルール92 ① 距離の増減
     PACE_AUTO = '--pace-m' not in a   # ルール93 ① ペースの帯を推定から自動で出す
     PACE_OLD = '--pace-old' in a      # ルール97 の前（ルール93 の ±0.3）に戻す
-    global PACE_DADJ
+    global PACE_DADJ, OBI_Z
+    if '--obi-zure-old' in a:
+        OBI_Z = 52
     if '--pace-kawa-old' in a:        # ルール131 の川崎の距離ごとの片寄りを引かない
         PACE_DADJ = {k: v for k, v in PACE_DADJ.items() if k[0] != '川崎'}
     if '--pace-ura-old' in a:         # 浦和の距離ごとの片寄り（2026-12-23）を引かない
