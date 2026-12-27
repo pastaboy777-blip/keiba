@@ -63,7 +63,7 @@ def yomi(e, date, place, title, *, nomi=None, marks_note, sagenai_nashi, koushin
     pace = "%s想定" % e["pace"] + ("・確度 %s" % e["conf"] if e.get("conf") else "")
     if e.get("est"):
         t = e["est"]
-        pace += "・推定 %d:%04.1f（前3F %.1f・上がり %.1f）" % (*divmod(t["time"], 60), t["front3"], t["last3"])
+        pace += "・推定 %d:%04.1f（前3F %.1f・上がり %.1f）" % (*divmod(round(t["time"], 1), 60), t["front3"], t["last3"])
     if e.get("pace_hide"):
         pace += "（図ではペースの札を消してある）"
     o += ["- ペース: " + pace,

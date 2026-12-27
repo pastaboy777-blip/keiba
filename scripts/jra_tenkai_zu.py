@@ -1046,7 +1046,7 @@ def render_race(rno, name, dist, surface, baba, n, fc, rows, rk) -> str:
     est = getattr(fc, "est", None)
     est_html = ""
     if est:
-        mm, ss = divmod(est["time"], 60)
+        mm, ss = divmod(round(est["time"], 1), 60)
         est_html = ('<div class="est"><span>推定タイム <b>%d:%04.1f</b></span><span>推定前半3F <b>%.1f</b></span>'
                     '<span>推定後半3F <b>%.1f</b></span></div>' % (mm, ss, est["front3"], est["last3"]))
     if getattr(fc, "diff_pred", None) is not None:
@@ -1071,7 +1071,7 @@ def render_race(rno, name, dist, surface, baba, n, fc, rows, rk) -> str:
         est = getattr(fc, "est", None)
         lvl = ""
         if est:
-            mm, ss = divmod(est["time"], 60)
+            mm, ss = divmod(round(est["time"], 1), 60)
             lvl = "推定 %d:%04.1f(前3F %.1f・上がり %.1f)" % (mm, ss, est["front3"], est["last3"])
             if getattr(fc, "meeting_shift", None) is not None:
                 lvl += "　※今開催の馬場のずれ込み"
@@ -1091,7 +1091,7 @@ def render_race(rno, name, dist, surface, baba, n, fc, rows, rk) -> str:
                arekata_html(fc.arekata), pcls, ptag,
                {"スロー": "スロー", "ミドル": "ミドル", "ハイ": "ハイ"}[fc.pace] + "想定",
                (('<span class="tbase"><b>%d:%04.1f</b> の時計をベースにしています%s</span>'
-                 % (*divmod(est["time"], 60), _lap_text(est)))
+                 % (*divmod(round(est["time"], 1), 60), _lap_text(est)))
                 if (est and globals().get("_CUR_RNO") in HIDE_PACE) else ""),
                pcls, mark * 100, flow.split("→ ")[-1], lvl,
                (_today_line(fc) or (('<div class="lanebias">今開催は4角で%sが来ている(前の開催日の3着内 %d頭のうち外 %d%%、ふだん49%%) → %s◎の札</div>'
@@ -1151,6 +1151,7 @@ def jiten_html() -> str:
 
 
 BABA_KARI = ""   # --baba-kari: 見出しの馬場のうしろに付ける字（発表前に前の開催日の馬場を借りているとき）
+KEIKOU_2R = False   # --keikou-2r: 今日の傾向(前・差しが来ている、前◎・差◎)を2鞍からでも出す（2026-12-27 より前の形）
 MIYASUSA_NASHI = False   # --miyasusa-nashi: 2026-12-22 の見やすさの直し4つを元に戻す
 # (1)盤面の左端の字を横書きの「内」「外」に (2)中身が空の「過去の回」を出さない (3)逃げ馬と盤面の先頭が違うとき「（②も並ぶ）」
 # (4)今日の内外が6頭未満なら「偏りなし」と言い切らず「○鞍だけなので参考」
@@ -1172,8 +1173,11 @@ def _today_line(fc):
     if not td or td["n"] < 6:
         return ""
     fr = "前" if td["front"] >= td["front0"] + 0.15 else ("差し" if td["front"] <= td["front0"] - 0.15 else "")
+    sukunai_r = not KEIKOU_2R and td["races"] < 3   # 2鞍までは傾向と言い切らない
+    if sukunai_r:
+        fr = ""
     ln = (getattr(fc, "lane", None) or (None,))[0] or ""
-    sukunai = not MIYASUSA_NASHI and td["lanes"] < 6   # 今日の内外は6頭未満では判定しない(ln は前の開催日のもの)
+    sukunai = (not MIYASUSA_NASHI and td["lanes"] < 6) or sukunai_r   # 今日の内外は6頭未満では判定しない(ln は前の開催日のもの)
     sig = "・".join(x for x in ((fr + "が来ている") if fr else "",
                                (("前の開催日は%sが来ている" if sukunai else "%sが来ている") % ln) if ln else "") if x)
     # ふだんの内外(out0)は過去の鞍に4角の通過順の文字列が無いと None(競馬ブックから組んだ races.jsonl)。そのときは今日の分だけ出す
@@ -1904,7 +1908,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         elif lb == "内" and hs and osc <= sorted(x.get("outer_score", 0) for x in hs)[len(hs) // 3]:
             tag += '<span class="klane">内◎</span>'
         td = getattr(fc, "today", None)
-        if td and td["n"] >= 6 and r.get("pos") is not None:
+        if td and td["n"] >= 6 and (KEIKOU_2R or td["races"] >= 3) and r.get("pos") is not None:
             if td["front"] >= td["front0"] + 0.15 and raw_pos(r, "pos") >= 2 / 3:
                 tag += '<span class="klane">前◎</span>'
             elif td["front"] <= td["front0"] - 0.15 and raw_pos(r, "pos") <= 1 / 2:
@@ -2832,14 +2836,16 @@ def main() -> None:
     ap.add_argument("--baba-kari", action="store_true", help="見出しの馬場に「（仮・前開催日）」と付ける(付けなければ前のとおり)")
     ap.add_argument("--dirt-pace-nashi", action="store_true",
                     help="中山・中京・阪神のダートのペース想定を0.3秒遅くしない(2026-12-22 までの形)")
+    ap.add_argument("--keikou-2r", action="store_true", help="今日の傾向を2鞍からでも言い切る（前の形）")
     ap.add_argument("--miyasusa-nashi", action="store_true",
                     help="2026-12-22 の見やすさの直し(盤面の端の内・外の字／空の過去の回／逃げ馬の「も並ぶ」／少ない鞍の「参考」)を元に戻す")
     a = ap.parse_args()
-    global MIYASUSA_NASHI, DIRT_PACE, BABA_KARI
+    global MIYASUSA_NASHI, DIRT_PACE, BABA_KARI, KEIKOU_2R
     BABA_KARI = "（仮・前開催日）" if a.baba_kari else ""
     if a.dirt_pace_nashi:
         DIRT_PACE = 0.0
     MIYASUSA_NASHI = a.miyasusa_nashi
+    KEIKOU_2R = a.keikou_2r
     global ICHI
     ICHI = {} if a.dump_ichi else None
     global KB_PATH, KB_OFF, KB_DEBUG
@@ -3020,7 +3026,7 @@ def one_race(a, ap):
     kb_debug(rows)
     fc.lane = lane_bias(place, surface, a.date) if a.pace_data else (None, None, 0)
     fc.today = day_shape(place, surface, a.date, a.race_id) if a.pace_data else None
-    if fc.today and fc.today["lanes"] >= 6 and fc.today["out"] is not None:   # 当日の内外が分かれば、それを優先
+    if fc.today and fc.today["lanes"] >= 6 and (KEIKOU_2R or fc.today["races"] >= 3) and fc.today["out"] is not None:   # 当日の内外が分かれば、それを優先
         sh = fc.today["out"]
         fc.lane = (("外" if sh >= 0.67 else "内" if sh <= 0.33 else None), sh, fc.today["lanes"])
     fc._start = (ME_RACE or {}).get("start") if getattr(a, "from_data", False) else None
