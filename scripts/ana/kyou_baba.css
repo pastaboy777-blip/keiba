@@ -17,7 +17,7 @@
 .mid i{background:linear-gradient(90deg,#d8a84a,#9a7730)}
 .cold i{background:linear-gradient(90deg,#50505e,#3a3a46)}
 .hot .pc{color:#ff8e86}.mid .pc{color:#e3bd6a}.cold .pc{color:#8a8a99}
-.huge{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.huge{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .huge .num{font-size:40px;font-weight:900;color:#ff8e86;letter-spacing:.02em}
 .huge .num.c{color:#8a8a99}
 .huge .t{font-size:15px;font-weight:800;color:#e6e6ec}
