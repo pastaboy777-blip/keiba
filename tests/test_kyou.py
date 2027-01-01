@@ -85,7 +85,7 @@ class Kekka(unittest.TestCase):
 
     def test_穴で丸をつけた馬の答え合わせ(self):
         res = {1: {'horses': {'6': {'chaku': 3, 'nin': 7}}}, 2: {'horses': {}}}
-        self.assertEqual(kyou.ana_hyo({'2': [2], '1': [6], '3': [4]}, res)[1], '**こちらの穴馬（黄の丸）**: 1R⑥3着(7人気) 2R②−着(−人気)'); self.assertEqual(kyou.ana_hyo({}, res), [])
+        self.assertEqual(kyou.ana_hyo({'2': [2], '1': [6], '3': [4]}, res)[1], '**AI1の穴馬（黄の丸）**: 1R⑥3着(7人気) 2R②−着(−人気)'); self.assertEqual(kyou.ana_hyo({}, res), [])
 
     def test_同じ馬の黄と青は二重丸になる(self):
         R = lambda c, x: '<div class="ring" style="border-color:%s;left:%dpx;top:2px;width:104px;height:88px"></div>' % (c, x)
@@ -95,7 +95,7 @@ class Kekka(unittest.TestCase):
 
     def test_図の上の理由は同じ馬を1行にまとめる(self):
         nm = {2: 'シガ', 4: 'ア<', 6: 'イ'}
-        h = kyou.riyu_bar([2], [2], nm, {'黄': '逃げ切り', '青': 'すぐ後ろ'}); self.assertEqual(h.count('②シガ'), 1); self.assertIn('重なり', h); self.assertIn('逃げ切り／すぐ後ろ', h)
+        h = kyou.riyu_bar([2], [2], nm, {'黄': '逃げ切り', '青': 'すぐ後ろ'}); self.assertEqual(h.count('②シガ'), 1); self.assertIn('重なり', h); self.assertIn('逃げ切り／すぐ後ろ', h); self.assertIn('AI1', h); self.assertIn('AI2', h)
         h = kyou.riyu_bar([6], [4], nm, {'黄': 'x'}); self.assertNotIn('重なり', h); self.assertIn('④ア&lt;', h); self.assertLess(h.index('⑥'), h.index('④'))
 
     def test_狙う所は馬場と前に行く馬の数で決まる(self):

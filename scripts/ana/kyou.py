@@ -410,7 +410,8 @@ def riyu_bar(ki, ao, nm, W):
     for u in dict.fromkeys(ki + ao):
         k2 = u in ki and u in ao; w = '／'.join(x for x in ((W.get('黄') if u in ki else ''), (W.get('青') if u in ao else '')) if x)
         mk = '<span style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;box-sizing:border-box;border:5px solid %s;border-radius:50%%;flex:none">%s</span>' % (b, o(y, 24)) if k2 else '<span style="width:44px;display:inline-flex;justify-content:center;flex:none">%s</span>' % o(y if u in ki else b, 36)
-        L.append('<div style="display:flex;align-items:center;gap:14px;margin:7px 0">%s<span style="font-size:30px;font-weight:800;white-space:nowrap">%s%s</span><span style="font-size:25px;line-height:1.35;color:#dcdce0">%s%s</span></div>' % (mk, mb(u), H.escape(nm[u]), '<b>重なり</b>　' if k2 else '', H.escape(w)))
+        ai = '<span style="font-size:24px;font-weight:800;white-space:nowrap;flex:none">%s</span>' % '・'.join('<span style="color:%s">%s</span>' % z for z in ((y, 'AI1'), (b, 'AI2')) if u in (ki if z[1] == 'AI1' else ao))
+        L.append('<div style="display:flex;align-items:center;gap:14px;margin:7px 0">%s<span style="font-size:30px;font-weight:800;white-space:nowrap">%s%s</span><span style="font-size:25px;line-height:1.35;color:#dcdce0">%s%s</span></div>' % (mk + ai, mb(u), H.escape(nm[u]), '<b>重なり</b>　' if k2 else '', H.escape(w)))
     return '<div class="riyu" style="border:2px solid #3a3a42;border-radius:12px;padding:8px 16px;margin-bottom:22px">%s</div>' % ''.join(L)
 
 
@@ -473,7 +474,7 @@ def maru(a):
     if U1:
         for p, G in (('/ana.json', KI), ('/ao.json', AO)):
             N = load(D + p, {}); N.update({R: G[R] for R in Rs if R in G and (start_at(d, card[R]['start']) or now()) > now()}); save(D + p, N)
-        print('| R | 黄＝こちらの穴馬 | 青＝もうひとつの方の穴馬 |\n|---|---|---|\n' + '\n'.join('| %s | %s | %s |' % (R, f(R, KI.get(R, [])), f(R, AO.get(R, []))) for R in Rs))
+        print('| R | 黄＝AI1の穴馬 | 青＝AI2の穴馬 |\n|---|---|---|\n' + '\n'.join('| %s | %s | %s |' % (R, f(R, KI.get(R, [])), f(R, AO.get(R, []))) for R in Rs))
     elif M1:
         N = load(D + '/nerau.json', {})      # 検証は発走前に囲んだ馬で数える。発走した鞍は書き直さない
         N.update({R: pick_[R][0] for R in Rs if (start_at(d, card[R]['start']) or now()) > now()}); save(D + '/nerau.json', N)
@@ -592,7 +593,7 @@ def toshi_hyo(res, card={}):
         '| %d歳 | %s | %d | %.1f | %d中%d |' % (a, pct(t[1], t[0]), t[2], t[3], t[4], t[5]) for a, t in sorted(T.items())] + nk if k else []
 
 
-def ana_hyo(G, res, nm='こちらの穴馬（黄の丸）'):
+def ana_hyo(G, res, nm='AI1の穴馬（黄の丸）'):
     """発走前に「穴」で丸をつけた馬が、どうだったか。"""
     X = [(int(R), u, res[int(R)]['horses'].get(str(u)) or {}) for R, us in sorted(G.items(), key=lambda t: int(t[0])) if int(R) in res for u in us]
     return ['', '**%s**: ' % nm + ' '.join('%dR%s%s着(%s人気)' % (R, mb(u), h.get('chaku') or '−', h.get('nin') or '−') for R, u, h in X)] if X else []
@@ -772,7 +773,7 @@ def kekka(a):
                    {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
-    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})) + ana_hyo(load(D + '/ana.json', {}), res) + ana_hyo(load(D + '/ao.json', {}), res, 'もうひとつの方の穴馬（青の丸）') + toshi_hyo(res, card))
+    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})) + ana_hyo(load(D + '/ana.json', {}), res) + ana_hyo(load(D + '/ao.json', {}), res, 'AI2の穴馬（青の丸）') + toshi_hyo(res, card))
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
     baba_png(D, M, ymd, ven, bb, len(res))
