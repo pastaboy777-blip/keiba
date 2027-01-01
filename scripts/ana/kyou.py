@@ -412,7 +412,7 @@ def riyu_bar(ki, ao, nm, W):
         mk = '<span style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;box-sizing:border-box;border:5px solid %s;border-radius:50%%;flex:none">%s</span>' % (b, o(y, 24)) if k2 else '<span style="width:44px;display:inline-flex;justify-content:center;flex:none">%s</span>' % o(y if u in ki else b, 36)
         ai = '<span style="font-size:24px;font-weight:800;white-space:nowrap;flex:none">%s</span>' % '・'.join('<span style="color:%s">%s</span>' % z for z in ((y, 'AI1'), (b, 'AI2')) if u in (ki if z[1] == 'AI1' else ao))
         L.append('<div style="display:flex;align-items:center;gap:14px;margin:7px 0">%s<span style="font-size:30px;font-weight:800;white-space:nowrap">%s%s</span><span style="font-size:25px;line-height:1.35;color:#dcdce0">%s%s</span></div>' % (mk + ai, mb(u), H.escape(nm[u]), '<b>重なり</b>　' if k2 else '', H.escape(w)))
-    return '<div class="riyu" style="border:2px solid #3a3a42;border-radius:12px;padding:8px 16px;margin-bottom:22px">%s</div>' % ''.join(L)
+    return '<div class="riyu" style="border:2px solid #3a3a42;border-radius:12px;padding:10px 16px;margin-bottom:22px"><div style="display:inline-block;background:#ff453a;color:#fff;font-size:27px;font-weight:800;border-radius:8px;padding:2px 18px;margin-bottom:4px">穴狙い</div>%s</div>' % ''.join(L)
 
 
 def maru_nobasu(p, t=''):

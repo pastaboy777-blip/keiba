@@ -95,7 +95,7 @@ class Kekka(unittest.TestCase):
 
     def test_図の上の理由は同じ馬を1行にまとめる(self):
         nm = {2: 'シガ', 4: 'ア<', 6: 'イ'}
-        h = kyou.riyu_bar([2], [2], nm, {'黄': '逃げ切り', '青': 'すぐ後ろ'}); self.assertEqual(h.count('②シガ'), 1); self.assertIn('重なり', h); self.assertIn('逃げ切り／すぐ後ろ', h); self.assertIn('AI1', h); self.assertIn('AI2', h)
+        h = kyou.riyu_bar([2], [2], nm, {'黄': '逃げ切り', '青': 'すぐ後ろ'}); self.assertEqual(h.count('②シガ'), 1); self.assertIn('重なり', h); self.assertIn('逃げ切り／すぐ後ろ', h); self.assertIn('AI1', h); self.assertIn('AI2', h); self.assertIn('穴狙い', h)
         h = kyou.riyu_bar([6], [4], nm, {'黄': 'x'}); self.assertNotIn('重なり', h); self.assertIn('④ア&lt;', h); self.assertLess(h.index('⑥'), h.index('④'))
 
     def test_狙う所は馬場と前に行く馬の数で決まる(self):
