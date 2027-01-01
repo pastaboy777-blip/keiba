@@ -68,6 +68,11 @@ class Kekka(unittest.TestCase):
         b = z(900, 850, 800, 780, 760, 600, 590, 500, 400, 300); b['hs'][1]['fuda'] = ['過去走なし']
         self.assertNotIn(2, kyou.mae_uma(b)); self.assertEqual(kyou.mae_uma(z()), [])
 
+    def test_丸の中の1番手は近走の着差で決まる(self):
+        P = lambda *t: {'past': [{'chaku': c, 'sa': x} for c, x in t]}
+        v = {'horses': [dict(P((1, .5), (5, 1.0)), ub=1), dict(P((2, .2), (2, .2)), ub=2), dict(P(), ub=3), dict(P((9, 9.0)), ub=4), dict(P((1, None)), ub=5)]}
+        self.assertEqual(kyou.naka(v, [4, 3, 2, 1]), [2, 1, 4]); self.assertEqual(kyou.naka(v, [5, 2])[0], 5)
+
     def test_狙う所は馬場と前に行く馬の数で決まる(self):
         self.assertEqual(kyou.nerau('川崎', '良', 3)[0], True); self.assertIn('前〜中', kyou.nerau('川崎', '良', 3)[1])
         self.assertEqual([kyou.nerau('川崎', b, n)[0] for b, n in (('良', 2), ('稍重', 5), ('不良', 5), (None, 5))], [False] * 4)

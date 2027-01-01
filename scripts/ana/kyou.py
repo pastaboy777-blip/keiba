@@ -433,7 +433,9 @@ def maru(a):
     if M1:
         N = load(D + '/nerau.json', {})      # 検証は発走前に囲んだ馬で数える。発走した鞍は書き直さない
         N.update({R: pick_[R][0] for R in Rs if (start_at(d, card[R]['start']) or now()) > now()}); save(D + '/nerau.json', N)
-        print('| R | 狙う所 | 赤丸の馬 |\n|---|---|---|\n' + '\n'.join('| %s | %s | %s |' % (R, NR[R][1], f(R, pick_[R][0])) for R in Rs))
+        print('| R | 狙う所 | 赤丸の馬 | 丸の中の1番手 | 丸の外の1〜3人気（消さない） |\n|---|---|---|---|---|\n' + '\n'.join('| %s | %s | %s | %s | %s |' % (
+            R, NR[R][1], f(R, pick_[R][0]), f(R, naka(card[R], pick_[R][0])[:1]),
+            f(R, [h['ub'] for h in sorted(card[R]['horses'], key=lambda h: h.get('nin') or 99) if (h.get('nin') or 99) <= 3 and h['ub'] not in pick_[R][0]]) if any(h.get('nin') for h in card[R]['horses']) else 'オッズ未発表') for R in Rs))
     else: print('| R | 赤丸（終い1・2位で、1枚目の後ろ半分） | 終い1・2位だが前にいる馬（丸なし） |\n|---|---|---|')
     for R in Rs if not M1 else []: print('| %s | %s | %s |' % (R, f(R, pick_[R][0]), f(R, pick_[R][1])))
     print('\n%s %s　カード %s\n送る画像: %s' % (d, S['ven'], S.get('card_at'), ' '.join(z + '%s%s.png' % (out, R) for R in Rs)))
@@ -515,6 +517,15 @@ def kinso(v, us):
     return [(u, sum(c <= 3 for c in P[u]), len(P[u])) for u in us if P.get(u)]
 
 
+def naka(v, us):
+    """丸の中を、近5走の勝ち馬との着差（新しい走ほど重い平均。勝ちは0・上限4秒）が小さい順に。着差の取れない馬は入れない。"""
+    def g(h):
+        x = [0 if p['chaku'] == 1 else min(4, p['sa']) for p in h['past'] if p.get('chaku') and (p['chaku'] == 1 or p.get('sa') is not None)]
+        return sum(a * (len(x) - i) for i, a in enumerate(x)) / (len(x) * (len(x) + 1) / 2) if x else None
+    G = {h['ub']: g(h) for h in v['horses']}
+    return sorted((u for u in us if G.get(u) is not None), key=lambda u: G[u])
+
+
 def shirase_hyo(card, res, Z, N={}):
     """図に添えた知らせ2つ（近走で3着以内が少ない・図と人気が割れた）が、その日どうだったか。"""
     A, B, C = [], [], []
@@ -527,8 +538,16 @@ def shirase_hyo(card, res, Z, N={}):
     f = lambda nm, X: '| %s | %s | %d |' % (nm, pct(sum(x[2] <= 3 for x in X), len(X)), sum(x[2] == 1 for x in X))
     W = [(R, [c(u) for u in N.get(str(R)) or mae_uma(Z[R][1]) if c(u)]) for R in sorted(Z) for H in [res[R]['horses']] for c in [lambda u, H=H: (H.get(str(u)) or {}).get('chaku')]]
     i3 = [sum(x <= 3 for x in v) for _, v in W]
+    T1, T2, NS = [], [], []
+    for R in sorted(Z):
+        H = res[R]['horses']; us = N.get(str(R)) or mae_uma(Z[R][1]); c = lambda u: (H.get(str(u)) or {}).get('chaku')
+        q = [u for u in naka(card[str(R)], us) if c(u)] if str(R) in card else []
+        T1 += [(R, u, c(u)) for u in q[:1]]; T2 += [(R, u, c(u)) for u in [x['ub'] for x in Z[R][1]['hs']][:1] if c(u)]
+        NS += [(R, int(u), h['chaku']) for u, h in H.items() if h.get('chaku') and (h.get('nin') or 99) <= 3 and int(u) not in us]
     maru_ = ['', '**前目の赤丸の答え合わせ（%d鞍）** 囲んだ%d頭から3着内%d頭。勝ち馬が入った %d鞍・3着内が2頭以上 %d鞍・3頭とも %d鞍' % (len(W), sum(len(v) for _, v in W), sum(i3), sum(1 in v for _, v in W), sum(x >= 2 for x in i3), sum(x >= 3 for x in i3)),
              '鞍ごと（3着内／囲んだ頭数）: ' + ' '.join('%dR %d/%d' % (R, x, len(v)) for (R, v), x in zip(W, i3))] if W else []
+    if maru_: maru_ += ['', '| 赤丸まわり | 3着内 | 1着 |', '|---|---|---|', f('丸の中で近走の着差が小さい1番手', T1), f('（比べる）図の1番目', T2), f('丸の外の1〜3番人気', NS),
+                        '', '丸の外の1〜3番人気: ' + ' '.join('%dR%s%d着' % (R, mb(u), x) for R, u, x in NS)]
     return maru_ + ['', '**図に添えた知らせの答え合わせ**', '', '| 馬 | 3着内 | 1着 |', '|---|---|---|', f('直線の上位2頭・近走の半分以上で3着以内', A),
             f('直線の上位2頭・半分未満（3走以上。知らせた馬）', B), f('1番人気が直線の図で5番目以降', C)] if A or B or C else maru_
 
