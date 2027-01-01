@@ -173,6 +173,11 @@ def erabu(cells, left_front, ven, pace, kei, dist, kotei=False, kubun=False):
     d = json.load(open(os.path.join(HERE, SUU[ven])))
     pl = tsunagu(mitsu(d['G'], None if kotei else pace, kei or '-', dist)) if kotei or kubun else (0, 1)
     o = sorted(cells, key=lambda c: c[1] if left_front else -c[1]); n = len(o)
+    if pl == (0, 1) and not (kotei or kubun):
+        # 過去走の無い馬は置き場所に根拠が無いので囲まない。いちばん後ろの馬とほぼ並ぶ馬（馬体の約4分の1・20px以内）は一緒に囲む
+        k = [c for i, c in enumerate(o) if third(i, n) == 0 and c[0].get('pos_c4') is not None]
+        if not k: return pl, set()
+        return pl, {c[0]['ub'] for c in o if c[0].get('pos_c4') is not None and abs(c[1] - o[0][1]) <= abs(k[-1][1] - o[0][1]) + 20}
     return pl, {r['ub'] for i, (r, _, _) in enumerate(o) if 2 * third(i, n) + ((r.get('waku') or 4) >= 5) in pl}
 
 
