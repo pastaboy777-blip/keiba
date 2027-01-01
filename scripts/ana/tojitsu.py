@@ -163,6 +163,7 @@ const b=B(),o=N(b),s=Math.max(0,S(b));let g=0;
 if(o.length){for(const k of K.slice(1)){A(k);const c=B();if(!N(c).length&&S(c)<=s){g=k.g;break}}if(!g)A(K[0])}
 console.log('KASA'+JSON.stringify({g:g,o:o})+'ASAK')})(%s)</script>"""
 UMA_TOP = re.compile(r'(<div class="horse[^"]*" style="left:-?\d+px;top:)(-?\d+)(px">.*?<span class="n"[^>]*>(\d+)<)', re.S)
+NERAI = re.compile(r'<svg class="nerai".*?</svg><div class="neraiT".*?</div>', re.S)   # 狙いの囲みは段が動けば形も変わる
 TRACK_H = re.compile(r'(<div class="track" style="height:)(\d+)')
 
 
@@ -189,7 +190,7 @@ def tops(t):
 
 def hirogeru(zu_mod, zu_args, zu, k):
     """選ばれた段で zu を書き直す。段と枠の高さ以外が1字でも変わる・撮った段と違うなら書かずに False"""
-    hone = lambda t: TRACK_H.sub(r"\1", UMA_TOP.sub(r"\1\3", t))
+    hone = lambda t: NERAI.sub("", TRACK_H.sub(r"\1", UMA_TOP.sub(r"\1\3", t)))
     tmp, gap0 = zu + ".tmp", zu_mod.GAP
     try:
         run_mod(zu_mod, [zu_args[0], tmp] + zu_args[2:] + ["--gap", k["g"]], quiet=True)
@@ -528,6 +529,8 @@ def run(a, extra):
                     print("   ※ 札の重なりを直せませんでした。元の段で撮り直します")
                     pngs = make_png(chrome, zu, out, nraces)
                 elif g:
+                    if "--nerai" in zu_args:            # 囲みを動いた段に合わせた図で撮り直す
+                        pngs = make_png(chrome, zu, out, nraces)
                     print("   札の重なり %s → 段の間隔を %d に広げました" % (tx, g))
                 elif tx:
                     open(kasa_f, "w", encoding="utf8").write(tx + "\n")
