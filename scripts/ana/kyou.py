@@ -389,6 +389,20 @@ def mae_uma(b, hiro=False):
     return [x['ub'] for x in hs[:k]]
 
 
+IRO = {'--ana': '#ffd60a', '--ana2': '#2f9bff'}
+
+
+def iro(p):
+    """黄と青の丸。光も同じ色にし、同じ馬に両方つくときは青をひと回り大きくして二重丸にし、「重なり」の札を添える。"""
+    h = open(p, encoding='utf-8').read(); seen = set()
+    def f(m):
+        c, x, y, w, t = m[1], *map(int, m.groups()[1:]); k = 13 if (x, y) in seen else 0; seen.add((x, y))
+        o = '<div class="ring" style="border-color:%s;box-shadow:0 0 12px %s;left:%dpx;top:%dpx;width:%dpx;height:%dpx"></div>' % (c, c, x - k, y - k, w + 2 * k, t + 2 * k)
+        return o + ('<div style="position:absolute;z-index:60;left:%dpx;top:%dpx;padding:1px 9px;border-radius:9px;font-size:15px;font-weight:800;line-height:1.35;white-space:nowrap;color:#111;background:linear-gradient(90deg,%s 50%%,%s 50%%)">重なり</div>' % (x + w - 8, y - 6, IRO['--ana'], c) if k else '')
+    h = re.sub(r'<div class="ring" style="border-color:(#\w+);left:(-?\d+)px;top:(-?\d+)px;width:(\d+)px;height:(\d+)px"></div>', f, h)
+    open(p, 'w', encoding='utf-8').write(h)
+
+
 def maru_nobasu(p, t=''):
     """前目の丸。楕円だと角の馬と札に線がかかるので、角の丸い形にして下の札まで延ばす（位置は tenkai_zu の ring のまま）。"""
     h = open(p, encoding='utf-8').read()
@@ -407,7 +421,9 @@ def maru(a):
     if not ds: die('先に kyou.py zu で図を作ってください')
     if len(ds) > 1: raise Futatsu(d, [s['ven'] for s, _ in ds])
     M1 = '--mae' in a; PQ, out = (('e', 'f'), 'w') if M1 else (('c', 'd'), 'm')
-    U1 = {k: [int(u) for u in v.split(',')] for k, v in (x.split(':') for x in (opt(a, '--uma') or '').split())}      # 穴など、こちらで挙げた馬だけに丸（h<R>.png）
+    g = lambda k: {k: [int(u) for u in v.split(',')] for k, v in (x.split(':') for x in (opt(a, k) or '').split())}
+    KI, AO = g('--uma'), g('--ao')      # 穴の1頭だけに丸（h<R>.png）。--uma＝こちらが選んだ馬は黄、--ao＝もうひとつの方が選んだ馬は青
+    U1 = {R: list(dict.fromkeys(KI.get(R, []) + AO.get(R, []))) for R in {**KI, **AO}}
     if U1: PQ, out = ('g', 'i'), 'h'
     S, D = ds[0]; z = D + '/zu/'; card = load(D + '/card.json'); dt = datetime.strptime(d, '%Y%m%d')
     Rs = [str(R) for R in rng(a) if os.path.exists(z + 'b%d.html' % R) and (not U1 or str(R) in U1)]
@@ -421,12 +437,14 @@ def maru(a):
 
     def draw(j):
         k, o, R = j; m = [] if M1 and k == 'a' else pick_[R][0]      # 前目の丸は直線の図にだけ、ひとつ
-        r = py('tenkai_zu.py', D + '/card.json', z + o + R + '.html', '--R', R, *com, *WAYS[k], '--no-marulegend', *((['--each'] if not M1 else []) + ['--ana', '%s:%s' % (R, ','.join(map(str, m)))] if m else []))
+        r = py('tenkai_zu.py', D + '/card.json', z + o + R + '.html', '--R', R, *com, *WAYS[k], '--no-marulegend', *((['--each'] if not M1 else []) + ['--ana', '%s:%s' % (R, ','.join(map(str, m)))] if m and not U1 else []),
+               *(['--each', '--each2'] if U1 else []), *[x for c, c2, G in (('--ana', '--ring-color', KI), ('--ana2', '--ring-color2', AO)) if G.get(R) for x in (c, '%s:%s' % (R, ','.join(map(str, G[R]))), c2, IRO[c])])
         if r.returncode: return '%sR 図: %s' % (R, r.stderr.strip()[-200:])
         if M1 and m and maru_nobasu(z + o + R + '.html', NR[R][1]) != 1: return '%sR 丸が描けていない' % R
+        if U1: iro(z + o + R + '.html')
         x, y = zu_read(z + k + R + '.html'), zu_read(z + o + R + '.html')
         n = open(z + o + R + '.html', encoding='utf-8').read().count('class="ring"')
-        if x['hs'] != y['hs'] or n != (min(1, len(m)) if M1 else len(m)): return '%sR 元の図と違う（丸%d・馬%d）' % (R, n, len(m))
+        if x['hs'] != y['hs'] or n != (len(KI.get(R, [])) + len(AO.get(R, [])) if U1 else min(1, len(m)) if M1 else len(m)): return '%sR 元の図と違う（丸%d・馬%d）' % (R, n, len(m))
     jobs = [(k, o, R) for R in Rs for k, o in zip('ab', PQ)]
     with ThreadPoolExecutor(os.cpu_count() or 2) as ex:
         ng = [x for x in ex.map(draw, jobs) if x]
@@ -437,8 +455,9 @@ def maru(a):
         list(ex.map(lambda R: tate(D, R, *PQ, out), Rs))
     nm = {R: {h['ub']: h['name'] for h in card[R]['horses']} for R in Rs}; f = lambda R, us: '、'.join(mb(u) + nm[R][u] for u in us) or '−'
     if U1:
-        N = load(D + '/ana.json', {}); N.update({R: U1[R] for R in Rs if (start_at(d, card[R]['start']) or now()) > now()}); save(D + '/ana.json', N)
-        print('\n'.join('%sR %s' % (R, f(R, U1[R])) for R in Rs))
+        for p, G in (('/ana.json', KI), ('/ao.json', AO)):
+            N = load(D + p, {}); N.update({R: G[R] for R in Rs if R in G and (start_at(d, card[R]['start']) or now()) > now()}); save(D + p, N)
+        print('| R | 黄＝こちらの穴馬 | 青＝もうひとつの方の穴馬 |\n|---|---|---|\n' + '\n'.join('| %s | %s | %s |' % (R, f(R, KI.get(R, [])), f(R, AO.get(R, []))) for R in Rs))
     elif M1:
         N = load(D + '/nerau.json', {})      # 検証は発走前に囲んだ馬で数える。発走した鞍は書き直さない
         N.update({R: pick_[R][0] for R in Rs if (start_at(d, card[R]['start']) or now()) > now()}); save(D + '/nerau.json', N)
@@ -557,10 +576,10 @@ def toshi_hyo(res, card={}):
         '| %d歳 | %s | %d | %.1f | %d中%d |' % (a, pct(t[1], t[0]), t[2], t[3], t[4], t[5]) for a, t in sorted(T.items())] + nk if k else []
 
 
-def ana_hyo(G, res):
+def ana_hyo(G, res, nm='こちらの穴馬（黄の丸）'):
     """発走前に「穴」で丸をつけた馬が、どうだったか。"""
     X = [(int(R), u, res[int(R)]['horses'].get(str(u)) or {}) for R, us in sorted(G.items(), key=lambda t: int(t[0])) if int(R) in res for u in us]
-    return ['', '**穴で丸をつけた馬**: ' + ' '.join('%dR%s%s着(%s人気)' % (R, mb(u), h.get('chaku') or '−', h.get('nin') or '−') for R, u, h in X)] if X else []
+    return ['', '**%s**: ' % nm + ' '.join('%dR%s%s着(%s人気)' % (R, mb(u), h.get('chaku') or '−', h.get('nin') or '−') for R, u, h in X)] if X else []
 
 
 def shirase_hyo(card, res, Z, N={}):
@@ -737,7 +756,7 @@ def kekka(a):
                    {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
-    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})) + ana_hyo(load(D + '/ana.json', {}), res) + toshi_hyo(res, card))
+    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})) + ana_hyo(load(D + '/ana.json', {}), res) + ana_hyo(load(D + '/ao.json', {}), res, 'もうひとつの方の穴馬（青の丸）') + toshi_hyo(res, card))
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
     baba_png(D, M, ymd, ven, bb, len(res))
