@@ -33,7 +33,9 @@ import harvest as H
 #   場コード 21＝川崎 は 12/14 の base16 2026121421351001 が成績頁「第10回 川崎競馬 第1日」であることで確かめた。
 #   （--help に出る文は変えていない。--ven を付けなければ前とまったく同じ）
 VENUES = {"大井": ("20", "ooi", "harvest_ooi3y"), "船橋": ("19", "funa", "harvest_funa3y"),
-          "川崎": ("21", "kawa", "harvest_kawa3y")}
+          "川崎": ("21", "kawa", "harvest_kawa3y"),
+          # 2027-01-01 に浦和も足した。場コード18は 2027/1/6 の base16 2027010618131001 と harvest/ の浦和の日で確かめた。
+          "浦和": ("18", "ura", "harvest_ura3y")}
 VEN = sys.argv[sys.argv.index("--ven") + 1] if "--ven" in sys.argv else "大井"
 JYO, PFX, DIR = VENUES[VEN]
 OUT = os.path.join(HERE, DIR)
