@@ -1,7 +1,7 @@
 """準備を1本で ── 開催IDの確認 → 出馬表 → 調教 → 図（2枚1組）→ 送る前の検査。
 
   python3 scripts/ana/junbi.py [asu|kyo|YYYY-MM-DD] [--ven 浦和] [--R 1-12] [--baba 不良]
-                               [--namae-only] [--no-cyokyo] [--out DIR]
+                               [--namae-only] [--no-cyokyo] [--kasanari-old] [--out DIR]
 
   日付を書かなければ、日本時間の17時より前は今日、17時からは明日。
   ★ 日本時間0〜5時の asu は「寝て起きた日」＝日付としては今日（夜中の「明日の準備して」）。
@@ -174,6 +174,7 @@ def main():
         b = g('--baba') or baba.get(R)
         c += ['--baba', b] if b else []
         c += ['--cyokyo', cyo] if os.path.exists(cyo) else []
+        c += ['--kasanari-old'] if '--kasanari-old' in a else []
         c += ['--', '--namae-only'] if '--namae-only' in a else []
         return R, run(c, '%s/%dR.log' % (out, R))
     with ThreadPoolExecutor(3) as ex:
@@ -200,6 +201,8 @@ def main():
         print('前と変わった ' + x)
     for x in ng:
         print('NG ' + x)
+    for x in OM.kasanari(out, todo):
+        print(x)
     print('検査 合格 %d枚 ／ NG %d件 ／ %.0f秒' % (ok, len(ng), time.time() - t0))
     print('送る順 → %s/okuru.txt' % out)
     sys.exit(1 if ng else 0)

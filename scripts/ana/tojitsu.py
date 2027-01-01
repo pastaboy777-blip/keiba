@@ -30,6 +30,7 @@ CLAUDE.md ルール3 ──「**馬体重は発走30分前に取り直す**」�
   --card <json> **出馬表を取り直さない**。既にある card.json で図と表を引き直すだけ。
                 楽天を叩かないので、図を描き直すだけのときはこちら
   --out <dir>   出力先
+  --kasanari-old  名前・札が重なった図だけ段を広げる直し（GAPS の★）を止める
   --ab          **同じ鞍を2枚出す**（CLAUDE.md ルール59）。
                 A版 … `--pos-mazeru` あり（地点を混ぜる・いまの既定）→ `<out>/a/`
                 B版 … `--pos-mazeru` なし（地点をそろえる）        → `<out>/b/`
@@ -143,13 +144,86 @@ def run_mod(mod, argv, quiet=False):
 
 # ───────────────────────── 画像化 ─────────────────────────
 
-def shot(chrome, html, raw, h):
+# ★ 2027-01-01、名前・札どうしの重なり。重なった図だけ、同じ段に置く間隔（tenkai_zu.py の --gap）を
+#   136→156→178→200 と広げ、重なりが消える最小の値にする。**横の位置は動かない**（段だけ）。
+#   段の候補を先に計算して撮影用のページに渡し、画像を撮る1回の中で箱の実寸を測って選ぶ
+#   （ブラウザを余分に起こさない）。選ばれた候補を zu.html にする。1枚に1鞍の図だけ。
+#   200でも消えない・下へのはみ出しが増えるなら元のまま、kasanari.txt を残す（okuru_mae.py が1行出す）。
+#   止める口は `--kasanari-old`。`-- --gap N` を手で渡した図も触らない。
+GAPS = (156, 178, 200)
+ERABU = """<script>(K=>{const P=3,$=(q,e=document)=>[...e.querySelectorAll(q)],t=$('.track')[0],H=$('.horse'),
+U=h=>$('.n',h)[0].textContent,
+B=()=>H.map(h=>[U(h),$('.lab>span,.tgs>span,:scope>span',h).map(e=>e.getBoundingClientRect())]),
+N=b=>{const o=[];b.forEach((p,i)=>b.slice(i+1).forEach(q=>{if(p[1].some(m=>q[1].some(n=>
+Math.min(m.right,n.right)-Math.max(m.left,n.left)>=P&&Math.min(m.bottom,n.bottom)-Math.max(m.top,n.top)>=P)))
+o.push(p[0]+'-'+q[0])}));return o},
+S=b=>Math.max(0,...b.flatMap(p=>p[1].map(m=>m.bottom)))-t.getBoundingClientRect().bottom,
+A=k=>{t.style.height=k.h+'px';H.forEach(h=>h.style.top=k.t[U(h)]+'px')};
+const b=B(),o=N(b),s=Math.max(0,S(b));let g=0;
+if(o.length){for(const k of K.slice(1)){A(k);const c=B();if(!N(c).length&&S(c)<=s){g=k.g;break}}if(!g)A(K[0])}
+console.log('KASA'+JSON.stringify({g:g,o:o})+'ASAK')})(%s)</script>"""
+UMA_TOP = re.compile(r'(<div class="horse[^"]*" style="left:-?\d+px;top:)(-?\d+)(px">.*?<span class="n"[^>]*>(\d+)<)', re.S)
+TRACK_H = re.compile(r'(<div class="track" style="height:)(\d+)')
+
+
+def dan_kouho(zu_mod, rows, t):
+    """段の候補 [{g: gap, h: 枠の高さ, t: {馬番: top}}]。先頭は今の図。段の計算（place）だけを呼ぶので速い。"""
+    def dan(gap, kaesu):
+        zu_mod.GAP = gap
+        cells, n = zu_mod.place(rows)
+        return {"g": gap, "h": n * zu_mod.LANE + 24,
+                "t": {str(r["ub"]): 14 + (n - 1 - ln if kaesu else ln) * zu_mod.LANE for r, _, ln in cells}}
+    gap0 = zu_mod.GAP
+    try:
+        for kaesu in (False, True):        # 上下を返す鞍（ラチが下）は、今の図と合うほうで見分ける
+            if dan(gap0, kaesu)["t"] == tops(t):
+                return [dan(g, kaesu) for g in (gap0,) + GAPS]
+    finally:
+        zu_mod.GAP = gap0                  # 次の図（直線など）に持ち越さない
+    return None
+
+
+def tops(t):
+    return {m[3]: int(m[1]) for m in UMA_TOP.findall(t)}
+
+
+def hirogeru(zu_mod, zu_args, zu, k):
+    """選ばれた段で zu を書き直す。段と枠の高さ以外が1字でも変わる・撮った段と違うなら書かずに False"""
+    hone = lambda t: TRACK_H.sub(r"\1", UMA_TOP.sub(r"\1\3", t))
+    tmp, gap0 = zu + ".tmp", zu_mod.GAP
+    try:
+        run_mod(zu_mod, [zu_args[0], tmp] + zu_args[2:] + ["--gap", k["g"]], quiet=True)
+        t, t0 = open(tmp, encoding="utf8").read(), os.path.getmtime(zu)
+        if hone(t) != hone(open(zu, encoding="utf8").read()) or tops(t) != k["t"]:
+            return False
+        os.utime(tmp, (t0, t0))            # 画像のほうが新しいまま（okuru_mae.py が見る）
+        os.replace(tmp, zu)
+        return True
+    finally:
+        zu_mod.GAP = gap0
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def shot(chrome, html, raw, h, kasa=None):
+    """kasa（dict）の 'kouho' に段の候補を渡すと、重なりが消える段で撮り、選んだ gap と組を入れて返す"""
+    if kasa is not None:
+        t = open(html, encoding="utf8").read()
+        html = raw[:-4] + ".html"
+        with open(html, "w", encoding="utf8") as f:
+            f.write(t + ERABU % json.dumps(kasa["kouho"]))
     import subprocess
     cmd = [chrome, "--headless", "--disable-gpu", "--no-sandbox", "--hide-scrollbars",
            "--force-device-scale-factor=%d" % SCALE,
            "--window-size=%d,%d" % (WIN_W, h),
            "--screenshot=" + raw, "file://" + os.path.abspath(html)]
+    if kasa is not None:
+        cmd.insert(1, "--enable-logging=stderr")
     r = subprocess.run(cmd, capture_output=True, timeout=300)
+    if kasa is not None:
+        os.remove(html)
+        m = re.search(r"KASA(\{.*?\})ASAK", r.stderr.decode("utf-8", "replace"))
+        kasa.update(json.loads(m.group(1)) if m else {})
     if not os.path.exists(raw):
         return r.stderr.decode("utf-8", "replace")[-400:] or "画像が出ませんでした"
     return None
@@ -167,7 +241,7 @@ def bottom_of(im):
     return 0
 
 
-def make_png(chrome, html, out_dir, nraces):
+def make_png(chrome, html, out_dir, nraces, kasa=None):
     """HTML → PNG。高さは当てずに、下まで入るまで広げる。8000px超は割る。"""
     from PIL import Image
     Image.MAX_IMAGE_PIXELS = None
@@ -178,7 +252,7 @@ def make_png(chrome, html, out_dir, nraces):
     h = min(max(1400, 700 * max(1, nraces) + 700), 16000)
     im = None
     for _ in range(4):
-        err = shot(chrome, html, raw, h)
+        err = shot(chrome, html, raw, h, kasa)
         if err:
             print("   ※ 画像化に失敗: %s" % err)
             return []
@@ -420,8 +494,18 @@ def run(a, extra):
                 zu_args.append(k)
     zu_args += [t for t in a if t.startswith("note:")]
     zu_args += extra
+    kasa_old, kasa_f = "--kasanari-old" in a + extra, os.path.join(out, "kasanari.txt")
+    zu_args = [t for t in zu_args if t != "--kasanari-old"]
+    if os.path.exists(kasa_f):
+        os.remove(kasa_f)
     import tenkai_zu
-    run_mod(tenkai_zu, zu_args)
+    rows, place = [], tenkai_zu.place      # 段の計算に渡った馬を控える（重なりを直すときに使う）
+    if nraces == 1 and not kasa_old and "--gap" not in zu_args:
+        tenkai_zu.place = lambda r: rows.append(list(r)) or place(r)
+    try:
+        run_mod(tenkai_zu, zu_args)
+    finally:
+        tenkai_zu.place = place
 
     # ③ 画像 ───────────────────────────────────────
     pngs = []
@@ -435,7 +519,19 @@ def run(a, extra):
             print("     探した所: /opt/pw-browsers/chromium-*/chrome-linux*/chrome")
         else:
             print("\n③ 画像化（%s）" % chrome)
-            pngs = make_png(chrome, zu, out, nraces)
+            k = (dan_kouho(tenkai_zu, rows[-1], open(zu, encoding="utf8").read()) if rows else None)
+            kasa = {"kouho": k} if k else None
+            pngs = make_png(chrome, zu, out, nraces, kasa)
+            if kasa:
+                tx, g = "・".join(kasa.get("o", [])), kasa.get("g")
+                if "o" not in kasa or g and not hirogeru(tenkai_zu, zu_args, zu, next(x for x in k if x["g"] == g)):
+                    print("   ※ 札の重なりを直せませんでした。元の段で撮り直します")
+                    pngs = make_png(chrome, zu, out, nraces)
+                elif g:
+                    print("   札の重なり %s → 段の間隔を %d に広げました" % (tx, g))
+                elif tx:
+                    open(kasa_f, "w", encoding="utf8").write(tx + "\n")
+                    print("   ※ 札の重なりあり %s（段を広げても消えないので元のまま）" % tx)
             for p, w, h in pngs:
                 print("   %s  %dx%d" % (p, w, h))
 

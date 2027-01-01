@@ -139,6 +139,17 @@ def check(d, ven, rr, namae=False, card=None):
     return ng, ok
 
 
+def kasanari(d, rr):
+    """段を広げても名前・札の重なりが消えなかった図（tojitsu.py が残す kasanari.txt）。NG にはしない"""
+    o = []
+    for R in rr:
+        for k, name in (('1start', 'スタート'), ('2choku', '直線')):
+            p = os.path.join(d, '%dR_%s' % (R, k), 'kasanari.txt')
+            if os.path.exists(p):
+                o.append('重なりあり %dR %s 馬番 %s' % (R, name, open(p, encoding='utf8').read().strip()))
+    return o
+
+
 def main():
     a = sys.argv[1:]
     if not a or a[0].startswith('-'):
@@ -149,6 +160,8 @@ def main():
     ng, ok = check(a[0], g('--ven'), kura(g('--R', '1-12')), '--namae-only' in a, g('--card'))
     for x in ng:
         print('NG ' + x)
+    for x in kasanari(a[0], kura(g('--R', '1-12'))):
+        print(x)
     print('検査  合格 %d枚 ／ NG %d件' % (ok, len(ng)))
     sys.exit(1 if ng or not ok else 0)
 
