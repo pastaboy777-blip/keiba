@@ -98,6 +98,19 @@ class Kekka(unittest.TestCase):
         h = kyou.riyu_bar([2], [2], nm, {'黄': '逃げ切り', '青': 'すぐ後ろ'}); self.assertEqual(h.count('②シガ'), 1); self.assertIn('重なり', h); self.assertIn('逃げ切り／すぐ後ろ', h); self.assertIn('AI1', h); self.assertIn('AI2', h); self.assertIn('穴狙い', h)
         h = kyou.riyu_bar([6], [4], nm, {'黄': 'x'}); self.assertNotIn('重なり', h); self.assertIn('④ア&lt;', h); self.assertLess(h.index('⑥'), h.index('④'))
 
+    def test_前走で外々を追走して負けた馬(self):
+        import kyou_soto as so
+        C = lambda *k: [{'kaku': n + '角', 'seq': g} for n, g in k]
+        H = lambda **c: {u[1:]: {'name': 'ウマ' + u[1:], 'chaku': x, 'nin': 9, 'tsuka': [9, 5]} for u, x in c.items()}
+        r = {'date': '2026-12-16', 'venue': '川崎', 'dist': 1400, 'baba': '重', 'corner': C(('２', [[1, 2], [3], [4], [5], [6]]), ('３', [[1, 2], [3, 6], [4, 5]])), 'horses': H(u1=4, u2=5, u3=6, u4=1, u5=7, u6=8)}
+        o = so.hirou([r])
+        self.assertEqual({k.split('|')[0]: ('ずっと外' in v, '外から進出' in v) for k, v in o.items()}, {'ウマ2': (True, False)})      # 6番は2番手しか上げていない
+        r['corner'][0]['seq'] = [[1, 2], [3], [4], [5], [7, 8], [6]]; self.assertIn('外から進出', so.hirou([r])['ウマ6|26.12.16'])
+        r['horses']['2']['chaku'] = 3; self.assertNotIn('ウマ2|26.12.16', so.hirou([r]))
+        card = {'5': {'horses': [{'ub': 3, 'name': 'ウマ6', 'past': [{'date': '26.12.16', 'sa': 1.2}]}, {'ub': 4, 'name': 'ウマ6', 'past': [{'date': '26.12.20', 'sa': 1}]}, {'ub': 5, 'name': 'ウマ1', 'past': []}]}}
+        self.assertEqual([x[:2] for x in so.gaitou(card, [5], so.hirou([r]))], [(5, 3)]); self.assertIn('★ 5R③ウマ6', '\n'.join(so.shirase(card, [5], so.hirou([r]))))
+        self.assertEqual(so.shirase({}, [5], {}), [])
+
     def test_狙う所は馬場と前に行く馬の数で決まる(self):
         self.assertEqual(kyou.nerau('川崎', '良', 3)[0], True); self.assertIn('前〜中', kyou.nerau('川崎', '良', 3)[1])
         self.assertEqual([kyou.nerau('川崎', b, n)[0] for b, n in (('良', 2), ('稍重', 5), ('不良', 5), (None, 5))], [False] * 4)

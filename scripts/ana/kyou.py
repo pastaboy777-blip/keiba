@@ -30,6 +30,7 @@ zu の口
 ★ 過去の開催とは並べない（CLAUDE.md の最優先ルール）。`--build` は呼ばない。
 """
 import sys, os, re, json, glob, subprocess, time, statistics as st, html as H, tempfile, shutil
+import kyou_soto
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 
@@ -686,6 +687,7 @@ def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
                  '・'.join(map(f, t2)), narabi({'grp': [[x] for x in z2['hs'][2:]]}, 3), ' '.join(map(f, ana)) or '−', '、'.join(ki) or '−'))
     import kyou_uma as KU
     o += KU.nashi(card, load(D + '/uma.json', {}), [int(R) for R in todo])
+    o += kyou_soto.shirase(card, [int(R) for R in todo])
     if shin: o += ['', '新馬戦（全頭が過去走0本）なので図なし: ' + '・'.join(R + 'R' for R in shin)]
     if memo: o += ['', '変わったこと: ' + '／'.join(memo)]
     if not any(h.get('nin') for v in card.values() for h in v['horses']): o += ['', 'オッズがまだ無いので穴の札は出ない（当日に取り直すと出る）。']
@@ -773,7 +775,8 @@ def kekka(a):
                    {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
-    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})) + ana_hyo(load(D + '/ana.json', {}), res) + ana_hyo(load(D + '/ao.json', {}), res, 'AI2の穴馬（青の丸）') + toshi_hyo(res, card))
+    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})) + ana_hyo(load(D + '/ana.json', {}), res) + ana_hyo(load(D + '/ao.json', {}), res, 'AI2の穴馬（青の丸）') + kyou_soto.kotae(card, res) + toshi_hyo(res, card))
+    if base: kyou_soto.tasu(res.values())      # 次に出てきたときに知らせる（soto_make.json はコミットする）
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
     baba_png(D, M, ymd, ven, bb, len(res))
