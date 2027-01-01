@@ -175,7 +175,8 @@ def main():
         c += ['--baba', b] if b else []
         c += ['--cyokyo', cyo] if os.path.exists(cyo) else []
         c += ['--kasanari-old'] if '--kasanari-old' in a else []
-        c += ['--', '--namae-only'] if '--namae-only' in a else []
+        ato = [x for x in ('--namae-only', '--nerai') if x in a]                 # --nerai ＝ 狙いの囲み（頼まれた時だけ）
+        c += ['--'] + ato if ato else []
         return R, run(c, '%s/%dR.log' % (out, R))
     with ThreadPoolExecutor(3) as ex:
         bad = [R for R, c in ex.map(one, todo) if c]
