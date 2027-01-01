@@ -39,6 +39,27 @@ class Kekka(unittest.TestCase):
         o = kyou.soui([[7, 9], [4]])
         self.assertEqual((o[7][0], o[9][0], o[4][0]), (1, 1, 3))
 
+    def test_図と人気が割れた鞍だけ知らせる(self):
+        self.assertEqual(kyou.wareru({1: 1, 2: 2}, [2, 3, 4, 5, 1]), ['図と人気が割れた（1番人気①は直線5番目）'])
+        self.assertEqual(kyou.wareru({1: 1}, [2, 3, 4, 1, 5]), [])
+        self.assertEqual(kyou.wareru({1: None}, [2, 3, 4, 5, 1]), [])
+
+    def test_挙げた馬の答え合わせ(self):
+        H = lambda *c: {'horses': {str(i + 1): {'chaku': x, 'nin': i + 1} for i, x in enumerate(c)}}
+        Z = {R: (None, {'hs': [{'ub': 2}]}) for R in (1, 2, 3)}
+        o = kyou.nerai_hyo({'1': {'ub': [3, 1]}, '2': {'ub': [4]}}, {1: H(4, 1, 3, 2), 2: H(1, 5, 2, None), 3: H(1, 2, 3)}, Z)
+        self.assertIn('| 挙げた馬 | 1/2鞍 | 0 |', o); self.assertIn('| 直線の図の1番目 | 1/2鞍 | 1 |', o)
+        self.assertIn('| 1番人気 | 1/2鞍 | 1 |', o); self.assertIn('1R③3着・①4着 2R④外', o); self.assertEqual(o[-1], '挙げていない鞍: 3R')
+        self.assertEqual(kyou.nerai_hyo({}, {1: H(1)}, Z), [])
+
+    def test_発走した鞍には残さない(self):
+        with tempfile.TemporaryDirectory() as D:
+            kyou.save(D + '/card.json', {'1': {'start': '11:00', 'horses': [{'ub': 1}]}, '2': {'start': '11:30', 'horses': [{'ub': 1}]}})
+            old = kyou.now; kyou.now = lambda: kyou.start_at('20260101', '11:10')
+            try: kyou.nerai(['1:1', '2:1', '--date', '20260101', '--ven', '川崎', '--dir', D])
+            finally: kyou.now = old
+            self.assertEqual(list(kyou.load(D + '/nerai.json')), ['2'])
+
     def test_kake(self):
         d = json.loads(json.dumps(self.res[1])); d['corner'] = []
         self.assertIn('通過順', kyou.res_ok(d))

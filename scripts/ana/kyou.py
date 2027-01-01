@@ -6,6 +6,7 @@
   python3 kyou.py kekka             終わった鞍ぜんぶを取って検証（途中でも最後でも同じ）
   python3 kyou.py uma / hida / migi / jou 中山   馬の生涯成績（kyou_uma.py）。回り巧者の画像・場の実績
   python3 kyou.py maru [--R 6-12]   終い1・2位で後ろから行く馬に赤丸をつけた図（m<R>.png）
+  python3 kyou.py nerai 4:10 3:10,2  発走前に中心に挙げた馬を残す（R:馬番）。kekka が図の1番目・1番人気と並べて答え合わせする
   python3 kyou.py rule 78 [79 ...]  notes/rules.md の項を出す
   python3 kyou.py cookie < 値       競馬ブックの cookie を入れて、読めるか確かめる（値は表示しない）
   python3 kyou.py onaji             tenkai_zu.py を直したとき、直す前（HEAD）と図が同じか
@@ -459,6 +460,44 @@ def kyusha(card, ymd, ven, w):
     return ['', '**要注意の厩舎**（%s/%sまで知らせる約束）' % (w['まで'][4:6], w['まで'][6:])] + out
 
 
+def wareru(nin, jun):
+    """1番人気が直線の図で5番目以降＝図と人気が割れた鞍。知らせるだけで図は変えない（人気馬を図だけで降ろさない。ルール55・68）。"""
+    return ['図と人気が割れた（1番人気%sは直線%d番目）' % (mb(u), i + 1) for i, u in enumerate(jun) if i >= 4 and nin.get(u) == 1]
+
+
+def nerai(a):
+    """発走前に中心に挙げた馬を残す。発走した鞍は足しも直しもしない（あとから良く見せないため）。"""
+    xs = [x for x in a if re.fullmatch(r'\d+:\d+(,\d+)*', x)]
+    ymd, ven = opt(a, '--date'), opt(a, '--ven')
+    if not xs: die('例: nerai 4:10 3:10,2（R:馬番）')
+    if not (ymd and ven): ymd, ven, _ = pick(a, False)
+    D = daydir(a, ymd, ven); card = load(D + '/card.json', {}); N = load(D + '/nerai.json', {})
+    for x in xs:
+        R, us = x.split(':'); us = [int(u) for u in us.split(',')]; v = card.get(R)
+        if not v: die('%sRのカードが無い。先に zu' % R)
+        if set(us) - {h['ub'] for h in v['horses']}: die('%sRにいない馬番: %s' % (R, x))
+        s = start_at(ymd, v['start'])
+        if not s or s <= now(): print('%sRは発走ずみ（か時刻なし）なので残さない' % R); continue
+        N[R] = {'ub': us, 'at': now().strftime('%m/%d %H:%M')}
+    save(D + '/nerai.json', N)
+    print('%s %s　' % (ymd, ven) + ' '.join('%sR%s' % (R, ''.join(map(mb, N[R]['ub']))) for R in sorted(N, key=int)))
+
+
+def nerai_hyo(N, res, Z):
+    """挙げた鞍だけで、挙げた馬・図の1番目・1番人気を並べる。1鞍に2頭挙げても1鞍と数え、頭数も出す。"""
+    Rs = [R for R in sorted(res) if str(R) in N and R in Z]
+    if not Rs: return []
+    c = lambda R, u: (res[R]['horses'].get(str(u)) or {}).get('chaku') or 99
+    fv = lambda R: [int(u) for u, h in res[R]['horses'].items() if h.get('nin') == 1]
+    o = ['', '**発走前に挙げた馬（挙げた%d鞍・のべ%d頭）**' % (len(Rs), sum(len(N[str(R)]['ub']) for R in Rs)), '', '| 選び方 | 3着内 | 1着 |', '|---|---|---|']
+    for nm, f in (('挙げた馬', lambda R: N[str(R)]['ub']), ('直線の図の1番目', lambda R: [Z[R][1]['hs'][0]['ub']]), ('1番人気', fv)):
+        o.append('| %s | %d/%d鞍 | %d |' % (nm, sum(any(c(R, u) <= 3 for u in f(R)) for R in Rs), len(Rs), sum(any(c(R, u) == 1 for u in f(R)) for R in Rs)))
+    t = lambda x: '外' if x == 99 else '%d着' % x
+    o += ['', ' '.join('%dR%s' % (R, '・'.join('%s%s' % (mb(u), t(c(R, u))) for u in N[str(R)]['ub'])) for R in Rs)]
+    no = [R for R in sorted(res) if str(R) not in N]
+    return o + (['挙げていない鞍: ' + ' '.join('%dR' % R for R in no)] if no else [])
+
+
 def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
     o = ['# %s/%s %s　馬場 %s　カード %s' % (ymd[4:6], ymd[6:], ven,
          ('「%s」' % S['baba'] + ('（%dRの結果）' % bR if bR else '')) if S.get('baba') else '未発表', S.get('card_at') or '保存ぶん'), '']
@@ -479,6 +518,7 @@ def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
         us = [x['ub'] for x in z2['hs'][-(len(z2['hs']) // 3):] if x['ub'] in ana]
         if us: ki.append('穴%sは直線でも後ろ3分の1' % '・'.join(map(mb, us)))
         if (ven, v['dist']) == ('川崎', 2000): ki.append('ルール41の距離')
+        ki += wareru(nin, [x['ub'] for x in z2['hs']])
         t2 = [x['ub'] for x in z2['hs'][:2]]
         o.append('| %s | %s | %d | %s | **%s** → %s | %s | %s |' % (R, v['start'], v['dist'], narabi(z1, 4),
                  '・'.join(map(f, t2)), narabi({'grp': [[x] for x in z2['hs'][2:]]}, 3), ' '.join(map(f, ana)) or '−', '、'.join(ki) or '−'))
@@ -569,7 +609,7 @@ def kekka(a):
                    {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
-    md = hyo(M, res, Z, ymd, ven, bb, mada)
+    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z))
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
     baba_png(D, M, ymd, ven, bb, len(res))
@@ -642,7 +682,7 @@ def matome(res, Z, CY):
     return M
 
 
-def hyo(M, res, Z, ymd, ven, bb, mada):
+def hyo(M, res, Z, ymd, ven, bb, mada, ne=()):
     n = len(res); o = ['# %s/%s %s　%d鞍ぶん・完走%d頭　馬場 %s' % (ymd[4:6], ymd[6:], ven, n, M['n'], '→'.join(bb)), '']
     if mada: o += ['まだ・足りない鞍: ' + ' '.join('%dR(%s)' % (R, '・'.join(x)) for R, x in mada.items()), '']
     if M['n'] and n < 6: o += ['※ %d鞍しかない。「いまのところ」と書く（ルール171）。' % n, '']
@@ -658,6 +698,7 @@ def hyo(M, res, Z, ymd, ven, bb, mada):
               '| 図の順位 | 1番目 | 2番目 | 3-6番目 | 7番目以降 |', '|---|---|---|---|---|']
         o += ['| %s | %s |' % (nm, ' | '.join(pct(*M['jun'][nm].get(q, (0, 0))) for q in ('1番目', '2番目', '3-6番目', '7番目以降'))) for nm in ('1枚目', '直線')]
         if ato_bun(M): o += ['', '★ ' + ato_bun(M)]
+        o += list(ne)
         ms = sorted([x for x in z if not x['hit']] + [x for x in z if x['hit'] and M['pay'].get(x['R'], 0) == max(M['pay'].values(), default=-1)], key=lambda x: -M['pay'].get(x['R'], 0))
         if ms:
             o += ['', '外した鞍と、いちばん荒れた鞍']
@@ -771,5 +812,5 @@ if __name__ == '__main__':
     import kyou_uma as KU
     c = {'uma': lambda a: ryoho(KU.uma, 'uma', a), 'jou': lambda a: ryoho(KU.jou, 'jou', a),
          'migi': lambda a: ryoho(lambda x: KU.kousha(x, '右'), 'migi', a), 'hida': lambda a: ryoho(lambda x: KU.kousha(x, '左'), 'hida', a),
-         'zu': lambda a: ryoho(zu, 'zu', a), 'maru': lambda a: ryoho(maru, 'maru', a), 'kekka': lambda a: ryoho(kekka, 'kekka', a), 'onaji': onaji, 'rule': rule, 'cookie': cookie}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+         'zu': lambda a: ryoho(zu, 'zu', a), 'maru': lambda a: ryoho(maru, 'maru', a), 'kekka': lambda a: ryoho(kekka, 'kekka', a), 'nerai': nerai, 'onaji': onaji, 'rule': rule, 'cookie': cookie}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     c(sys.argv[2:]) if c else print(__doc__)
