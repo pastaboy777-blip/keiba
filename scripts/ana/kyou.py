@@ -363,20 +363,38 @@ def oi_uma(a, b):
     return m, [u for u in up if u in f and u not in m]
 
 
-def mae_uma(b):
+def mae_n(v):
+    """前に行く馬の数。近5走までの最初の角の相対位置の平均が前2割以内（kawa_pace.py と同じ数え方）。"""
+    a = [[(p['c1'] - 1) / (p['n'] - 1) for p in h['past'] if p.get('c1') and (p.get('n') or 0) > 1] for h in v['horses']]
+    return sum(st.mean(x) < .2 for x in a if x)
+
+
+def nerau(ven, baba, n):
+    """馬場と、前に行く馬の数から、狙う一帯 → (広げるか, 図に書く1行)。川崎687鞍で測った（notes/live/202701_kawasaki_pace.md）。ほかの場は測っていない。"""
+    if ven != '川崎': return False, '狙い：前'
+    ms = '前に行く馬が%d頭%s' % (n, 'で速くなりやすい' if n >= 3 else '')
+    if not baba: return False, '狙い：前　（%s。馬場は未発表%s）' % (ms, '、良なら中まで広げる' if n >= 3 else '')
+    if baba == '良' and n >= 3: return True, '狙い：前〜中　（良で、%s。前が苦しくなる）' % ms
+    return False, '狙い：前%s　（%sで、%s）' % ('。並んだら外の馬' if baba in ('重', '不良') else '', baba, ms)
+
+
+def mae_uma(b, hiro=False):
     """直線の図で狙う前目の一帯。前から4頭〜半分の間で、次の馬との間がいちばん空いた所で切る（同じ空きなら狭いほう）。
+    hiro＝前〜中を狙う鞍は、半分〜3分の2の間で切る。
     過去走の無い馬は仮置きなので、切る場所を決めるのには使わない。1/1川崎12鞍：囲んだ59頭に3着内36頭中26頭（前半分で切ると71頭に27頭）。"""
     hs = [x for x in b['hs'] if '過去走なし' not in x['fuda']]; n = len(hs); hi = min(n - 1, (n + 1) // 2); lo = min(4, hi)
+    if hiro: lo, hi = hi, min(n - 1, -(-2 * n // 3))
     if n < 3: return [x['ub'] for x in hs]
     k = max(range(lo, hi + 1), key=lambda k: (abs(hs[k - 1]['x'] - hs[k]['x']), -k))
     return [x['ub'] for x in hs[:k]]
 
 
-def maru_nobasu(p):
+def maru_nobasu(p, t=''):
     """前目の丸。楕円だと角の馬と札に線がかかるので、角の丸い形にして下の札まで延ばす（位置は tenkai_zu の ring のまま）。"""
     h = open(p, encoding='utf-8').read()
     f = lambda m: 'class="ring" style="border-radius:80px;left:%dpx;top:%spx;width:%dpx;height:%dpx"' % (int(m[1]) + 10, m[2], int(m[3]) - 10, int(m[4]) + 34)
     h, n = re.subn(r'class="ring" style="left:(-?\d+)px;top:(-?\d+)px;width:(\d+)px;height:(\d+)px"', f, h)
+    if t: h = h.replace('<div class="track"', '<div style="margin:12px 16px 4px;font-size:21px;font-weight:800;color:#ff6b61;line-height:1.4">%s</div><div class="track"' % H.escape(t), 1)
     open(p, 'w', encoding='utf-8').write(h)
     return n
 
@@ -392,13 +410,14 @@ def maru(a):
     S, D = ds[0]; z = D + '/zu/'; card = load(D + '/card.json'); dt = datetime.strptime(d, '%Y%m%d')
     Rs = [str(R) for R in rng(a) if os.path.exists(z + 'b%d.html' % R)]
     com = ['--ven', S['ven'], '--date', dt.strftime('%Y.%m.%d ') + dt.strftime('%a').upper()] + (['--baba', S['baba']] if S.get('baba') else [])
-    pick_ = {R: (mae_uma(zu_read(z + 'b%s.html' % R)), []) for R in Rs} if M1 else {R: oi_uma(zu_read(z + 'a%s.html' % R), zu_read(z + 'b%s.html' % R)) for R in Rs}
+    bb = opt(a, '--baba') or S.get('baba'); NR = {R: nerau(S['ven'], bb, mae_n(card[R])) for R in Rs} if M1 else {}
+    pick_ = {R: (mae_uma(zu_read(z + 'b%s.html' % R), NR[R][0]), []) for R in Rs} if M1 else {R: oi_uma(zu_read(z + 'a%s.html' % R), zu_read(z + 'b%s.html' % R)) for R in Rs}
 
     def draw(j):
         k, o, R = j; m = [] if M1 and k == 'a' else pick_[R][0]      # 前目の丸は直線の図にだけ、ひとつ
         r = py('tenkai_zu.py', D + '/card.json', z + o + R + '.html', '--R', R, *com, *WAYS[k], '--no-marulegend', *((['--each'] if not M1 else []) + ['--ana', '%s:%s' % (R, ','.join(map(str, m)))] if m else []))
         if r.returncode: return '%sR 図: %s' % (R, r.stderr.strip()[-200:])
-        if M1 and m and maru_nobasu(z + o + R + '.html') != 1: return '%sR 丸が描けていない' % R
+        if M1 and m and maru_nobasu(z + o + R + '.html', NR[R][1]) != 1: return '%sR 丸が描けていない' % R
         x, y = zu_read(z + k + R + '.html'), zu_read(z + o + R + '.html')
         n = open(z + o + R + '.html', encoding='utf-8').read().count('class="ring"')
         if x['hs'] != y['hs'] or n != (min(1, len(m)) if M1 else len(m)): return '%sR 元の図と違う（丸%d・馬%d）' % (R, n, len(m))
@@ -411,7 +430,10 @@ def maru(a):
         if r.returncode: die('画像化に失敗: ' + r.stderr[-300:])
         list(ex.map(lambda R: tate(D, R, *PQ, out), Rs))
     nm = {R: {h['ub']: h['name'] for h in card[R]['horses']} for R in Rs}; f = lambda R, us: '、'.join(mb(u) + nm[R][u] for u in us) or '−'
-    if M1: print('| R | 赤丸＝前目 |\n|---|---|\n' + '\n'.join('| %s | %s |' % (R, f(R, pick_[R][0])) for R in Rs))
+    if M1:
+        N = load(D + '/nerau.json', {})      # 検証は発走前に囲んだ馬で数える。発走した鞍は書き直さない
+        N.update({R: pick_[R][0] for R in Rs if (start_at(d, card[R]['start']) or now()) > now()}); save(D + '/nerau.json', N)
+        print('| R | 狙う所 | 赤丸の馬 |\n|---|---|---|\n' + '\n'.join('| %s | %s | %s |' % (R, NR[R][1], f(R, pick_[R][0])) for R in Rs))
     else: print('| R | 赤丸（終い1・2位で、1枚目の後ろ半分） | 終い1・2位だが前にいる馬（丸なし） |\n|---|---|---|')
     for R in Rs if not M1 else []: print('| %s | %s | %s |' % (R, f(R, pick_[R][0]), f(R, pick_[R][1])))
     print('\n%s %s　カード %s\n送る画像: %s' % (d, S['ven'], S.get('card_at'), ' '.join(z + '%s%s.png' % (out, R) for R in Rs)))
@@ -493,7 +515,7 @@ def kinso(v, us):
     return [(u, sum(c <= 3 for c in P[u]), len(P[u])) for u in us if P.get(u)]
 
 
-def shirase_hyo(card, res, Z):
+def shirase_hyo(card, res, Z, N={}):
     """図に添えた知らせ2つ（近走で3着以内が少ない・図と人気が割れた）が、その日どうだったか。"""
     A, B, C = [], [], []
     for R in sorted(Z):
@@ -503,7 +525,7 @@ def shirase_hyo(card, res, Z):
             if c(u) and (2 * k >= n or n >= 3): (A if 2 * k >= n else B).append((R, u, c(u)))      # 1〜2走で少ない馬は判断しない
         C += [(R, u, c(u)) for i, u in enumerate(jun) if i >= 4 and (H.get(str(u)) or {}).get('nin') == 1 and c(u)]
     f = lambda nm, X: '| %s | %s | %d |' % (nm, pct(sum(x[2] <= 3 for x in X), len(X)), sum(x[2] == 1 for x in X))
-    W = [(R, [c(u) for u in mae_uma(Z[R][1]) if c(u)]) for R in sorted(Z) for H in [res[R]['horses']] for c in [lambda u, H=H: (H.get(str(u)) or {}).get('chaku')]]
+    W = [(R, [c(u) for u in N.get(str(R)) or mae_uma(Z[R][1]) if c(u)]) for R in sorted(Z) for H in [res[R]['horses']] for c in [lambda u, H=H: (H.get(str(u)) or {}).get('chaku')]]
     i3 = [sum(x <= 3 for x in v) for _, v in W]
     maru_ = ['', '**前目の赤丸の答え合わせ（%d鞍）** 囲んだ%d頭から3着内%d頭。勝ち馬が入った %d鞍・3着内が2頭以上 %d鞍・3頭とも %d鞍' % (len(W), sum(len(v) for _, v in W), sum(i3), sum(1 in v for _, v in W), sum(x >= 2 for x in i3), sum(x >= 3 for x in i3)),
              '鞍ごと（3着内／囲んだ頭数）: ' + ' '.join('%dR %d/%d' % (R, x, len(v)) for (R, v), x in zip(W, i3))] if W else []
@@ -659,7 +681,7 @@ def kekka(a):
                    {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
-    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z))
+    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})))
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
     baba_png(D, M, ymd, ven, bb, len(res))
