@@ -4,7 +4,8 @@
 前開催（2026/12/14〜18）と 2027/1/1 の数（nerai_kawa.json・ev_nerai_zen.py --tsukuru で作る）から、
 ペース想定 → ×当日の傾向 → ×距離 の順に、そのつど10鞍ぶんの重みで広いほうへ縮めて「3着内率÷全体」を出し、
 1を超える場所のうち、いちばん高い所とつながっているものを囲む。条件を見ない「いつも同じ所」は `--nerai-kotei`。
-★ 1日抜き6日・70鞍で 固定に5勝1敗・物差し +1.5pt（±2.5）。**差は誤差の中。**
+★ 1日抜き6日・70鞍で 固定に5勝1敗・物差し +1.5pt（±2.5）。単純な「前3分の1」とは +0.5pt（±2.4）で3勝3敗。**差は誤差の中。**
+★ なので**既定は「前3分の1」**（図の並びの前から3等分の1つめ・内外とも）。上の鞍ごとの形は `--nerai-kubun` を付けたときだけ。
 当日の傾向は `--nerai-kei 前|差`（書かなければ「まだ分からない」）。数えるのは
   python3 nerai_kakomi.py <その日の res.json> <これから描く鞍>
 馬・名前・札・帯には触らない（線は馬の絵の下に敷く）。ほかの場では何も出さない。
@@ -167,19 +168,19 @@ def _wana(pts, IN, OUT, MI, H):
     return P
 
 
-def erabu(cells, left_front, ven, pace, kei, dist, kotei=False):
+def erabu(cells, left_front, ven, pace, kei, dist, kotei=False, kubun=False):
     """囲む場所の番号と、そこに入る馬番"""
     d = json.load(open(os.path.join(HERE, SUU[ven])))
-    pl = tsunagu(mitsu(d['G'], None if kotei else pace, kei or '-', dist))
+    pl = tsunagu(mitsu(d['G'], None if kotei else pace, kei or '-', dist)) if kotei or kubun else (0, 1)
     o = sorted(cells, key=lambda c: c[1] if left_front else -c[1]); n = len(o)
     return pl, {r['ub'] for i, (r, _, _) in enumerate(o) if 2 * third(i, n) + ((r.get('waku') or 4) >= 5) in pl}
 
 
-def kakomi(cells, left_front, ven, lane, fuda=(), pace='m', kei=None, dist=1400, kotei=False, W=948):
+def kakomi(cells, left_front, ven, lane, fuda=(), pace='m', kei=None, dist=1400, kotei=False, W=948, kubun=False):
     """cells ＝ [(馬, x, 段)]。囲みの HTML を返す。fuda ＝ 4角先頭候補の札が付く馬番"""
     if ven not in SUU or len(cells) < 4:
         return ''
-    _, uma = erabu(cells, left_front, ven, pace, kei, dist, kotei)
+    _, uma = erabu(cells, left_front, ven, pace, kei, dist, kotei, kubun)
     if not uma: return ''
     H = (max(c[2] for c in cells) + 1) * lane + 24
     box = [(r['ub'] in uma, _rects(x, ln, r['name'], lane, r['ub'] in fuda)) for r, x, ln in cells]

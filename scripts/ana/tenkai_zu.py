@@ -30,7 +30,7 @@
 ★ 人に見せる版は2つある（別の口。混ぜない）
 
   --nerai   川崎の直線の図に「ここら辺が狙い」の赤い囲みを1つ足す（2027-01-01・nerai_kakomi.py）。
-            当日の傾向は `--nerai-kei 前|差`、いつも同じ所は `--nerai-kotei`。ほかの場・スタートの図では何も出ない。
+            囲むのは図の前3分の1。ペース×当日の傾向×距離で場所を変える形は `--nerai-kubun`（傾向は `--nerai-kei 前|差`）。ほかの場・スタートの図では何も出ない。
 
   --no-pct  **説明のところだけ**を差し替える（2026-11-15、ユーザーの指示 ──
             「みんなに見せるから展開予想の下に％は出さないで」「秘密にしないと」
@@ -2521,7 +2521,7 @@ def main():
                        (a[a.index('--ring-color2') + 1] if '--ring-color2' in a else None),
                        '--ring-box2' in a)
                 # ★ 2027-01-01 「ここら辺が狙い」の囲み（川崎の直線の図だけ・`--nerai`）。場所の決め方は nerai_kakomi.py
-                + (nerai_kakomi.kakomi(cells, R in flip, ven, LANE, s4set, pc, g('--nerai-kei'), v['dist'], '--nerai-kotei' in a)
+                + (nerai_kakomi.kakomi(cells, R in flip, ven, LANE, s4set, pc, g('--nerai-kei'), v['dist'], '--nerai-kotei' in a, kubun='--nerai-kubun' in a)
                    if (CHOKU and '--nerai' in a) else '')),
                '\n'.join(hh), leg, kei, viw))
         if NAMAE:   # 捨てた中身（帯・推定の数字）をHTMLにも残さない
