@@ -83,6 +83,10 @@ class Kekka(unittest.TestCase):
         self.assertIn('6歳がよく来ている', o[-2]); self.assertEqual(o[-1], '- 4R ②ウマ(6歳)')
         self.assertNotIn('よく来ている', ''.join(kyou.toshi_hyo({1: six(), 2: six()}, {})))
 
+    def test_穴で丸をつけた馬の答え合わせ(self):
+        res = {1: {'horses': {'6': {'chaku': 3, 'nin': 7}}}, 2: {'horses': {}}}
+        self.assertEqual(kyou.ana_hyo({'2': [2], '1': [6], '3': [4]}, res)[1], '**穴で丸をつけた馬**: 1R⑥3着(7人気) 2R②−着(−人気)'); self.assertEqual(kyou.ana_hyo({}, res), [])
+
     def test_狙う所は馬場と前に行く馬の数で決まる(self):
         self.assertEqual(kyou.nerau('川崎', '良', 3)[0], True); self.assertIn('前〜中', kyou.nerau('川崎', '良', 3)[1])
         self.assertEqual([kyou.nerau('川崎', b, n)[0] for b, n in (('良', 2), ('稍重', 5), ('不良', 5), (None, 5))], [False] * 4)
