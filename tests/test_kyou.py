@@ -93,6 +93,11 @@ class Kekka(unittest.TestCase):
             p = d + '/x.html'; open(p, 'w', encoding='utf-8').write(R('#ffd60a', 50) + R('#2f9bff', 50) + R('#2f9bff', 300)); kyou.iro(p); h = open(p, encoding='utf-8').read()
         self.assertEqual(re.findall(r'left:(-?\d+)px;top:(-?\d+)px;width:(\d+)', h), [('50', '2', '104'), ('37', '-11', '130'), ('300', '2', '104')]); self.assertEqual(h.count('重なり'), 1)
 
+    def test_図の上の理由は同じ馬を1行にまとめる(self):
+        nm = {2: 'シガ', 4: 'ア<', 6: 'イ'}
+        h = kyou.riyu_bar([2], [2], nm, {'黄': '逃げ切り', '青': 'すぐ後ろ'}); self.assertEqual(h.count('②シガ'), 1); self.assertIn('重なり', h); self.assertIn('逃げ切り／すぐ後ろ', h)
+        h = kyou.riyu_bar([6], [4], nm, {'黄': 'x'}); self.assertNotIn('重なり', h); self.assertIn('④ア&lt;', h); self.assertLess(h.index('⑥'), h.index('④'))
+
     def test_狙う所は馬場と前に行く馬の数で決まる(self):
         self.assertEqual(kyou.nerau('川崎', '良', 3)[0], True); self.assertIn('前〜中', kyou.nerau('川崎', '良', 3)[1])
         self.assertEqual([kyou.nerau('川崎', b, n)[0] for b, n in (('良', 2), ('稍重', 5), ('不良', 5), (None, 5))], [False] * 4)

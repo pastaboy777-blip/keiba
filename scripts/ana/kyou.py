@@ -403,6 +403,17 @@ def iro(p):
     open(p, 'w', encoding='utf-8').write(h)
 
 
+def riyu_bar(ki, ao, nm, W):
+    """図のいちばん上に載せる「〇＋馬名＋ひとこと理由」。同じ馬は1行にまとめて二重丸。W＝{'黄': 理由, '青': 理由}"""
+    o = lambda c, sz: '<span style="display:inline-block;box-sizing:border-box;width:%dpx;height:%dpx;border:5px solid %s;border-radius:50%%;flex:none"></span>' % (sz, sz, c)
+    y, b = IRO['--ana'], IRO['--ana2']; L = []
+    for u in dict.fromkeys(ki + ao):
+        k2 = u in ki and u in ao; w = '／'.join(x for x in ((W.get('黄') if u in ki else ''), (W.get('青') if u in ao else '')) if x)
+        mk = '<span style="display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;box-sizing:border-box;border:5px solid %s;border-radius:50%%;flex:none">%s</span>' % (b, o(y, 24)) if k2 else '<span style="width:44px;display:inline-flex;justify-content:center;flex:none">%s</span>' % o(y if u in ki else b, 36)
+        L.append('<div style="display:flex;align-items:center;gap:14px;margin:7px 0">%s<span style="font-size:30px;font-weight:800;white-space:nowrap">%s%s</span><span style="font-size:25px;line-height:1.35;color:#dcdce0">%s%s</span></div>' % (mk, mb(u), H.escape(nm[u]), '<b>重なり</b>　' if k2 else '', H.escape(w)))
+    return '<div class="riyu" style="border:2px solid #3a3a42;border-radius:12px;padding:8px 16px;margin-bottom:22px">%s</div>' % ''.join(L)
+
+
 def maru_nobasu(p, t=''):
     """前目の丸。楕円だと角の馬と札に線がかかるので、角の丸い形にして下の札まで延ばす（位置は tenkai_zu の ring のまま）。"""
     h = open(p, encoding='utf-8').read()
@@ -426,6 +437,8 @@ def maru(a):
     U1 = {R: list(dict.fromkeys(KI.get(R, []) + AO.get(R, []))) for R in {**KI, **AO}}
     if U1: PQ, out = ('g', 'i'), 'h'
     S, D = ds[0]; z = D + '/zu/'; card = load(D + '/card.json'); dt = datetime.strptime(d, '%Y%m%d')
+    RI = load(D + '/riyu.json', {}) if U1 else {}      # 図の上に載せるひとこと理由。{"1": {"黄": "…", "青": "…"}}
+    if U1 and opt(a, '--riyu'): RI.update(load(os.path.expanduser(opt(a, '--riyu')), {})); save(D + '/riyu.json', RI)
     Rs = [str(R) for R in rng(a) if os.path.exists(z + 'b%d.html' % R) and (not U1 or str(R) in U1)]
     for R in U1:
         if R not in Rs or set(U1[R]) - {h['ub'] for h in card[R]['horses']}: die('%sR の図か、その馬番がありません' % R)
@@ -441,7 +454,10 @@ def maru(a):
                *(['--each', '--each2'] if U1 else []), *[x for c, c2, G in (('--ana', '--ring-color', KI), ('--ana2', '--ring-color2', AO)) if G.get(R) for x in (c, '%s:%s' % (R, ','.join(map(str, G[R]))), c2, IRO[c])])
         if r.returncode: return '%sR 図: %s' % (R, r.stderr.strip()[-200:])
         if M1 and m and maru_nobasu(z + o + R + '.html', NR[R][1]) != 1: return '%sR 丸が描けていない' % R
-        if U1: iro(z + o + R + '.html')
+        if U1:
+            iro(z + o + R + '.html')
+            if k == 'a' and RI.get(R):
+                h = open(z + o + R + '.html', encoding='utf-8').read(); open(z + o + R + '.html', 'w', encoding='utf-8').write(h.replace('<body>', '<body>' + riyu_bar(KI.get(R, []), AO.get(R, []), {x['ub']: x['name'] for x in card[R]['horses']}, RI[R]), 1))
         x, y = zu_read(z + k + R + '.html'), zu_read(z + o + R + '.html')
         n = open(z + o + R + '.html', encoding='utf-8').read().count('class="ring"')
         if x['hs'] != y['hs'] or n != (len(KI.get(R, [])) + len(AO.get(R, [])) if U1 else min(1, len(m)) if M1 else len(m)): return '%sR 元の図と違う（丸%d・馬%d）' % (R, n, len(m))
