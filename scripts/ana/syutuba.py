@@ -244,12 +244,13 @@ def one(base, R):
         # ★ 当日だけ入る欄。前日は空
         od, nk = odds_nin(blk, fb)
         mww = re.search(r"\s(\d{3})k?\s*[（(]\s*([-+±]?\d+)\s*[）)]", fb)
+        mage = re.search(r"[牡牝セ]\s*(\d{1,2})(?!\d)", fb)
         hs.append({"ub": int(mu.group(1)), "waku": int(mw[-1]) if mw else None,
                    "name": mn.group(1).strip(), "past": runs,
                    "odds": od, "nin": nk,
                    "w": int(mww.group(1)) if mww else None,
                    "dw": mww.group(2).replace("±", "+") if mww else None,
-                   "jk": mjk, "tr": mtr})
+                   "jk": mjk, "tr": mtr, "age": int(mage.group(1)) if mage else None})
     return {"R": R, "dist": int(md.group(2).replace(",", "")) if md else None,
             "start": ms.group(1) if ms else "", "cls": ms.group(2) if ms else "",
             "horses": hs}

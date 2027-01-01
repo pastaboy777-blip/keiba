@@ -73,6 +73,16 @@ class Kekka(unittest.TestCase):
         v = {'horses': [dict(P((1, .5), (5, 1.0)), ub=1), dict(P((2, .2), (2, .2)), ub=2), dict(P(), ub=3), dict(P((9, 9.0)), ub=4), dict(P((1, None)), ub=5)]}
         self.assertEqual(kyou.naka(v, [4, 3, 2, 1]), [2, 1, 4]); self.assertEqual(kyou.naka(v, [5, 2])[0], 5)
 
+    def test_年齢別は年齢の混ざった鞍だけ数える(self):
+        H = lambda *x: {'horses': {str(i): {'sei': s, 'chaku': c, 'nin': n} for i, (s, c, n) in enumerate(x)}}
+        o = kyou.toshi_hyo({1: H(('牡3/鹿毛', 1, 1), ('牝3', 2, 2)), 2: H(('牝6/鹿毛', 1, 12), ('セ5', 2, 1), ('牡6', 4, 2), ('牡5', None, 3))})
+        self.assertIn('1鞍', o[1]); self.assertEqual(o[-1], '| 6歳 | %s | 1 | 2.0 | 1中1 |' % kyou.pct(1, 2)); self.assertEqual(kyou.toshi_hyo({1: H(('牡3', 1, 1))}), [])
+        six = lambda: H(('牝6', 1, 5), ('牡4', 2, 1), ('牡4', 3, 2), ('牡5', 4, 3), ('牡4', 5, 4), ('牡5', 6, 6))
+        C = lambda *g: {'horses': [{'ub': i + 1, 'name': 'ウマ', 'age': x} for i, x in enumerate(g)]}
+        o = kyou.toshi_hyo({1: six(), 2: six(), 3: six()}, {'3': C(6, 4), '4': C(4, 6), '5': C(6, 6), '6': C(None, None)})
+        self.assertIn('6歳がよく来ている', o[-2]); self.assertEqual(o[-1], '- 4R ②ウマ(6歳)')
+        self.assertNotIn('よく来ている', ''.join(kyou.toshi_hyo({1: six(), 2: six()}, {})))
+
     def test_狙う所は馬場と前に行く馬の数で決まる(self):
         self.assertEqual(kyou.nerau('川崎', '良', 3)[0], True); self.assertIn('前〜中', kyou.nerau('川崎', '良', 3)[1])
         self.assertEqual([kyou.nerau('川崎', b, n)[0] for b, n in (('良', 2), ('稍重', 5), ('不良', 5), (None, 5))], [False] * 4)

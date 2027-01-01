@@ -526,6 +526,28 @@ def naka(v, us):
     return sorted((u for u in us if G.get(u) is not None), key=lambda u: G[u])
 
 
+def toshi_hyo(res, card={}):
+    """その日の年齢別（3歳だけ・2歳だけの鞍は除く）。頭数どおりに来た場合の数と並べる。
+    3鞍以上で3頭以上・頭数どおりの1.4倍以上来た年齢は「偏り」とし、残りの鞍の該当馬を挙げる。1日の中だけの偏りで、次の日には持ち越さない。"""
+    T, k = {}, 0
+    for R in sorted(res):
+        H = [(int(re.search(r'\d+', h['sei']).group()), h) for h in res[R]['horses'].values() if h.get('chaku') and re.search(r'\d', h.get('sei') or '')]
+        if len({a for a, _ in H}) < 2: continue
+        k += 1
+        for a, h in H:
+            t = T.setdefault(a, [0, 0, 0, 0., 0, 0]); t[0] += 1; t[1] += h['chaku'] <= 3; t[2] += h['chaku'] == 1; t[3] += 3 / len(H)
+            if (h.get('nin') or 0) >= 4: t[4] += 1; t[5] += h['chaku'] <= 3
+    hot = [a for a, t in sorted(T.items()) if k >= 3 and t[1] >= 3 and t[1] >= 1.4 * t[3]]; nk = []
+    for R in sorted(map(int, card)):
+        hs = card[str(R)]['horses']
+        if R not in res and len({h.get('age') for h in hs}) > 1:
+            us = [(h['ub'], h['name'], h['age']) for h in hs if h.get('age') in hot]
+            if us: nk.append('- %dR %s' % (R, '、'.join('%s%s(%d歳)' % (mb(u), n, a) for u, n, a in us)))
+    nk = (['', '★ いまのところ%sがよく来ている。' % '・'.join('%d歳' % a for a in hot) + ('残りの鞍の該当馬:' if nk else '')] + nk) if hot else []
+    return ['', '**年齢別（年齢の混ざった%d鞍）**' % k, '', '| 年齢 | 3着内 | 1着 | 頭数どおりなら3着内 | 4番人気以下で3着内 |', '|---|---|---|---|---|'] + [
+        '| %d歳 | %s | %d | %.1f | %d中%d |' % (a, pct(t[1], t[0]), t[2], t[3], t[4], t[5]) for a, t in sorted(T.items())] + nk if k else []
+
+
 def shirase_hyo(card, res, Z, N={}):
     """図に添えた知らせ2つ（近走で3着以内が少ない・図と人気が割れた）が、その日どうだったか。"""
     A, B, C = [], [], []
@@ -700,7 +722,7 @@ def kekka(a):
                    {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
-    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})))
+    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z, load(D + '/nerau.json', {})) + toshi_hyo(res, card))
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
     baba_png(D, M, ymd, ven, bb, len(res))
