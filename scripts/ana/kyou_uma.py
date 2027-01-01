@@ -104,6 +104,21 @@ def rows(card, U, R):
         if z: yield h, z
 
 
+def nashi(card, U, Rs):
+    """図では「過去走なし＝中央に仮置き」の馬（中央・海外から来た馬など）の経歴。位置は分からないので、着順と人気だけ書く（新しい順に3走）。"""
+    o = []
+    for R in Rs:
+        v = card[str(R)]
+        if not any(h['past'] for h in v['horses']): continue      # 新馬戦
+        for h in v['horses']:
+            if h['past']: continue
+            z = U.get('%d-%s' % (R, h['name'])) or {}; L = z.get('履歴') or []; d = [x for x in L if x['sur'] == 'ダ']
+            o.append('- %dR%s%s%s: ' % (R, K.mb(h['ub']), h['name'], '（%s人気）' % h['nin'] if h.get('nin') else '') + (
+                ' → '.join('%s%s%d %d着/%d頭(%s人気)' % (x['ven'], x['sur'], x['dist'], x['chaku'], x['n'], x['nin'] or '−') for x in L[:3]) +
+                '　ダート%d走で3着以内%d回' % (len(d), sum(x['chaku'] <= 3 for x in d)) if L else '経歴が取れていない（初出走か、まだ uma を走らせていない）'))
+    return ['', '**過去走の無い馬（図の位置は仮置き。読まない）**'] + o if o else []
+
+
 def uma(a):
     """図の上位2頭と穴の札の馬で、今日の回り・場・馬場が合っていない／合っている馬。"""
     D, S, card, Rs, U = junbi(a); ven = S['ven']
@@ -121,6 +136,7 @@ def uma(a):
             sd = [x for x in z['履歴'] if x['ven'] == ven and x['dist'] == dist]
             print('| %d | %s%s %s人気 | %s%s（逆は%s）%s | %s | %s | %d/%d |' % (R, K.mb(h['ub']), h['name'], h.get('nin') or '−', k, f(z['回り別'].get(k + '回り')),
                   f(z['回り別'].get('右左'[k == '右'] + '回り')), w, f(z['競馬場別'].get(ven)), f(z['馬場状態別'].get(S.get('baba') or '')), sum(x['chaku'] <= 3 for x in sd), len(sd)))
+    print('\n'.join(nashi(card, U, Rs)))
 
 
 def jou(a):

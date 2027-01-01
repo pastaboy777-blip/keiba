@@ -465,6 +465,26 @@ def wareru(nin, jun):
     return ['図と人気が割れた（1番人気%sは直線%d番目）' % (mb(u), i + 1) for i, u in enumerate(jun) if i >= 4 and nin.get(u) == 1]
 
 
+def kinso(v, us):
+    """過去走（最大5走）のうち3着以内だった数。→ [(馬番, 3着以内, 走数)]。過去走の無い馬は出さない。"""
+    P = {h['ub']: [p['chaku'] for p in h['past'] if p.get('chaku')] for h in v['horses']}
+    return [(u, sum(c <= 3 for c in P[u]), len(P[u])) for u in us if P.get(u)]
+
+
+def shirase_hyo(card, res, Z):
+    """図に添えた知らせ2つ（近走で3着以内が少ない・図と人気が割れた）が、その日どうだったか。"""
+    A, B, C = [], [], []
+    for R in sorted(Z):
+        H = res[R]['horses']; jun = [x['ub'] for x in Z[R][1]['hs']]; c = lambda u: (H.get(str(u)) or {}).get('chaku')
+        if str(R) not in card: continue
+        for u, k, n in kinso(card[str(R)], jun[:2]):
+            if c(u): (A if 2 * k >= n else B).append((R, u, c(u)))
+        C += [(R, u, c(u)) for i, u in enumerate(jun) if i >= 4 and (H.get(str(u)) or {}).get('nin') == 1 and c(u)]
+    f = lambda nm, X: '| %s | %s | %d |' % (nm, pct(sum(x[2] <= 3 for x in X), len(X)), sum(x[2] == 1 for x in X))
+    return ['', '**図に添えた知らせの答え合わせ**', '', '| 馬 | 3着内 | 1着 |', '|---|---|---|', f('直線の上位2頭・近走の半分以上で3着以内', A),
+            f('直線の上位2頭・半分未満（知らせた馬）', B), f('1番人気が直線の図で5番目以降', C)] if A or B or C else []
+
+
 def nerai(a):
     """発走前に中心に挙げた馬を残す。発走した鞍は足しも直しもしない（あとから良く見せないため）。"""
     xs = [x for x in a if re.fullmatch(r'\d+:\d+(,\d+)*', x)]
@@ -518,10 +538,14 @@ def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
         us = [x['ub'] for x in z2['hs'][-(len(z2['hs']) // 3):] if x['ub'] in ana]
         if us: ki.append('穴%sは直線でも後ろ3分の1' % '・'.join(map(mb, us)))
         if (ven, v['dist']) == ('川崎', 2000): ki.append('ルール41の距離')
-        ki += wareru(nin, [x['ub'] for x in z2['hs']])
         t2 = [x['ub'] for x in z2['hs'][:2]]
+        few = [(u, k, n) for u, k, n in kinso(v, t2) if 2 * k < n]
+        if few: ki.append('上位2頭でも近走で3着以内が少ない' + '・'.join('%s(%d/%d)' % (mb(u), k, n) for u, k, n in few))
+        ki += wareru(nin, [x['ub'] for x in z2['hs']])
         o.append('| %s | %s | %d | %s | **%s** → %s | %s | %s |' % (R, v['start'], v['dist'], narabi(z1, 4),
                  '・'.join(map(f, t2)), narabi({'grp': [[x] for x in z2['hs'][2:]]}, 3), ' '.join(map(f, ana)) or '−', '、'.join(ki) or '−'))
+    import kyou_uma as KU
+    o += KU.nashi(card, load(D + '/uma.json', {}), [int(R) for R in todo])
     if shin: o += ['', '新馬戦（全頭が過去走0本）なので図なし: ' + '・'.join(R + 'R' for R in shin)]
     if memo: o += ['', '変わったこと: ' + '／'.join(memo)]
     if not any(h.get('nin') for v in card.values() for h in v['horses']): o += ['', 'オッズがまだ無いので穴の札は出ない（当日に取り直すと出る）。']
@@ -609,7 +633,7 @@ def kekka(a):
                    {R: datetime.fromtimestamp(os.path.getmtime('%s/zu/b%d.html' % (D, R)), JST) for R in Z})
     bb = sorted({d['baba'] for d in res.values() if d.get('baba')})
     mada = {R: x for R, x in mada.items() if x != ['未掲載'] or not card or str(R) in card}      # 11Rまでの日の12Rは足りない鞍ではない
-    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z))
+    md = hyo(M, res, Z, ymd, ven, bb, mada, nerai_hyo(load(D + '/nerai.json', {}), res, Z) + shirase_hyo(card, res, Z))
     open(D + '/kekka.md', 'w').write(md); save(D + '/matome.json', M)
     print(md)
     baba_png(D, M, ymd, ven, bb, len(res))

@@ -52,6 +52,23 @@ class Kekka(unittest.TestCase):
         self.assertIn('| 1番人気 | 1/2鞍 | 1 |', o); self.assertIn('1R③3着・①4着 2R④外', o); self.assertEqual(o[-1], '挙げていない鞍: 3R')
         self.assertEqual(kyou.nerai_hyo({}, {1: H(1)}, Z), [])
 
+    def test_知らせの答え合わせ(self):
+        h = lambda u, *c: {'ub': u, 'past': [{'chaku': x} for x in c]}
+        card = {'1': {'horses': [h(1, 1, 9), h(2, 3, 9, 9), h(3), h(4), h(5, 1)]}}
+        self.assertEqual(kyou.kinso(card['1'], [1, 2, 3]), [(1, 1, 2), (2, 1, 3)])
+        res = {1: {'horses': {'1': {'chaku': 2, 'nin': 2}, '2': {'chaku': 5, 'nin': 3}, '5': {'chaku': 1, 'nin': 1}}}}
+        o = kyou.shirase_hyo(card, res, {1: (None, {'hs': [{'ub': u} for u in (1, 2, 3, 4, 5)]})})
+        self.assertEqual([x.split('|')[2:4] for x in o[-3:]], [[' 100.0%(1中1) ', ' 0 '], [' 0.0%(1中0) ', ' 0 '], [' 100.0%(1中1) ', ' 1 ']])
+
+    def test_過去走の無い馬の経歴(self):
+        import kyou_uma as KU
+        L = [{'ven': '東京', 'sur': 'ダ', 'dist': 1600, 'chaku': c, 'n': 16, 'nin': '2'} for c in (1, 5)]
+        card = {'1': {'horses': [{'ub': 1, 'name': 'ア', 'past': []}, {'ub': 2, 'name': 'イ', 'past': [1]}, {'ub': 3, 'name': 'ウ', 'past': []}]},
+                '2': {'horses': [{'ub': 1, 'name': 'エ', 'past': []}]}}
+        o = KU.nashi(card, {'1-ア': {'履歴': L}}, [1, 2])
+        self.assertEqual(len(o), 4); self.assertIn('①ア: 東京ダ1600 1着/16頭(2人気) → 東京ダ1600 5着/16頭(2人気)　ダート2走で3着以内1回', o[2])
+        self.assertIn('③ウ: 経歴が取れていない', o[3])
+
     def test_発走した鞍には残さない(self):
         with tempfile.TemporaryDirectory() as D:
             kyou.save(D + '/card.json', {'1': {'start': '11:00', 'horses': [{'ub': 1}]}, '2': {'start': '11:30', 'horses': [{'ub': 1}]}})
