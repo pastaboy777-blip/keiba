@@ -57,8 +57,16 @@ class Kekka(unittest.TestCase):
         card = {'1': {'horses': [h(1, 1, 9), h(2, 3, 9, 9), h(3), h(4), h(5, 1)]}, '2': {'horses': [h(1, 9), h(2, 9, 9)]}}
         self.assertEqual(kyou.kinso(card['1'], [1, 2, 3]), [(1, 1, 2), (2, 1, 3)])
         res = {1: {'horses': {'1': {'chaku': 2, 'nin': 2}, '2': {'chaku': 5, 'nin': 3}, '5': {'chaku': 1, 'nin': 1}}}, 2: {'horses': {'1': {'chaku': 1, 'nin': 2}, '2': {'chaku': 2, 'nin': 3}}}}
-        o = kyou.shirase_hyo(card, res, {1: (None, {'hs': [{'ub': u} for u in (1, 2, 3, 4, 5)]}), 2: (None, {'hs': [{'ub': 1}, {'ub': 2}]})})
+        o = kyou.shirase_hyo(card, res, {1: (None, {'hs': [{'ub': u, 'x': 900 - 50 * u, 'fuda': []} for u in (1, 2, 3, 4, 5)]}), 2: (None, {'hs': [{'ub': u, 'x': 900 - u, 'fuda': []} for u in (1, 2)]})})
         self.assertEqual([x.split('|')[2:4] for x in o[-3:]], [[' 100.0%(1中1) ', ' 0 '], [' 0.0%(1中0) ', ' 0 '], [' 100.0%(1中1) ', ' 1 ']])
+
+    def test_前目の丸は馬群の切れ目で切る(self):
+        z = lambda *t: {'hs': [{'ub': i + 1, 'x': x, 'fuda': []} for i, x in enumerate(t)]}
+        self.assertEqual(kyou.mae_uma(z(900, 850, 800, 780, 760, 600, 590, 500, 400, 300)), [1, 2, 3, 4, 5])
+        self.assertEqual(kyou.mae_uma(z(900, 850, 600, 590, 580, 570, 560, 550)), [1, 2, 3, 4])      # 3頭目までの空きでは切らない
+        self.assertEqual(kyou.mae_uma(z(100, 120, 130, 140, 300, 310, 320, 330)), [1, 2, 3, 4])      # 左が前
+        b = z(900, 850, 800, 780, 760, 600, 590, 500, 400, 300); b['hs'][1]['fuda'] = ['過去走なし']
+        self.assertNotIn(2, kyou.mae_uma(b)); self.assertEqual(kyou.mae_uma(z()), [])
 
     def test_過去走の無い馬の経歴(self):
         import kyou_uma as KU
