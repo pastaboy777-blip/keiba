@@ -9,6 +9,7 @@
 前日の流れ
   a. cookie の確認(馬ページを1本)   b. 日程と確定出馬の確認(2本)
   c. kb_jra_harvest.py --kura …     出馬表と、その鞍の出走馬の過去走(1頭1本・5.5秒間隔)
+  c2. jra_agari_umeru.py --r-kara 10 10R以降の馬の過去走に上がり順位を埋める(約10分。--agari-umeru-nashi でやらない。止まっても図は作る)
   d. jra_day.py zenjitsu            展開図と狙い(ネットに出ない)。馬場は --baba、無ければ直近の開催日の馬場を仮に使う
   e. jra_dasu.py                    ユーザーに出す画像(無ければ飛ばす)
   f. 鞍ごとの1行まとめと所要時間
@@ -314,6 +315,16 @@ def yobu(cmd: list[str], logp: Path | None = None) -> int:
     return rc
 
 
+def agari_umeru(a) -> str | None:
+    """c2. 10R以降の馬の過去走に上がり順位を埋める。止まっても図は作るので、知らせることがあれば文で返す。"""
+    TOMARI[0] = ""
+    rc = yobu([str(S / "jra_agari_umeru.py"), "--date", a.date, "--r-kara", "10"]
+              + (["--kura", *a.kura] if a.kura else []) + (["--offline"] if a.offline else []))
+    if not rc:
+        return None
+    return f"上がり順位を埋めるのが途中で止まった(終了コード {rc})。図はその前までの材料で作った。{TOMARI[0].strip()}"
+
+
 def zu_to_nerai(a, sh: list[dict], kyou: bool) -> list[str]:
     """d. 展開図と狙い。戻り値は馬場の根拠の行。"""
     places = sorted({d["place"] for d in sh})
@@ -478,6 +489,8 @@ def main_(a) -> None:
             print(f"c'. 結果: 取り込み済み {len(aru)}鞍。残り {len([d for d in zen if d['race_id'] not in aru])}鞍のうち、発走から15分たった鞍を取る")
         else:
             print("a. cookie の確認 1本 / b. 日程 1本・確定出馬 1本\nc. scripts/kb_jra_harvest.py --date " + a.date + " --kura <確定した鞍>")
+            print("c2. 上がり順位を埋める: " + ("やらない(--agari-umeru-nashi)" if a.agari_umeru_nashi else
+                  f"scripts/jra_agari_umeru.py --date {a.date} --r-kara 10" + (" --kura " + " ".join(a.kura) if a.kura else "")))
         places = list(dict.fromkeys(d["place"] for d in (read_jsonl(sp) if a.tojitsu else erabu(zen))))
         for w in baba_kimeru(a, places, a.tojitsu)[2]:
             print("d. 馬場 " + w)
@@ -528,6 +541,10 @@ def main_(a) -> None:
             raise Tomeru(5, "確定出馬(馬番)が1鞍も無い。出てから同じコマンドで")
         if nai:
             shirase.append("確定出馬がまだの鞍（出たら同じコマンドで足せる）: " + " ".join(nai))
+        if not a.agari_umeru_nashi:
+            x = agari_umeru(a)
+            if x:
+                shirase.append(x)
     why = zu_to_nerai(a, sh, a.tojitsu)
     d = dasu(a, sh)
     if d:
@@ -553,6 +570,7 @@ def main() -> None:
     ap.add_argument("--tojitsu", action="store_true", help="当日: 終わった鞍の結果と今の馬場で作り直す")
     ap.add_argument("--dry-run", action="store_true", help="何をするかだけ表示(ネットに出ない・何も書かない)")
     ap.add_argument("--offline", action="store_true", help="手元の控え(data/kb/raw/)だけで通す(動作確認用)")
+    ap.add_argument("--agari-umeru-nashi", action="store_true", help="過去走の上がり順位を埋めない(2026-12-31 までの形)")
     a = ap.parse_args()
     try:
         a.ymd = dt.date.fromisoformat(a.date).strftime("%Y%m%d")

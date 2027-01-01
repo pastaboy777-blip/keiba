@@ -94,6 +94,41 @@ def _hosei_nashi(Z):
     Z.ZURE_HOSEI_NASHI = True
 
 
+@han("yose-tsuyo", "真ん中へ寄せる割合を 1角0.3・4角0.4 に強める(今は0.2・0.3)")
+def _yose_tsuyo(Z):
+    Z.ZURE_HOSEI_K, Z.ZURE_HOSEI_K4 = 0.3, 0.4
+
+
+@han("kyori-sa", "近5走の平均より距離が延びる馬を前へ、縮む馬を後ろへ(400mで0.06、上限0.09)")
+def _kyori_sa(Z):
+    def f(rows, past, dist, surface):
+        for r in rows:
+            ds = [x["dist"] for x in past[r["ub"]]["runs"][:5] if x.get("dist")]
+            if ds and r.get("pos1") is not None and r.get("pos") is not None:
+                d = max(-.09, min(.09, (dist - sum(ds) / len(ds)) / 400 * .06))
+                for k in ("pos1", "pos"):
+                    r[k] = max(0., min(1., r[k] + d))
+    ato_shori(Z, f)
+
+
+@han("banme", "相対位置でなく、近5走の番手そのもの(何番目か)の平均で並べた位置を3割混ぜる")
+def _banme(Z):
+    def f(rows, past, dist, surface, w=0.3):
+        for key, i in (("pos1", 0), ("pos", -1)):
+            a = {}
+            for r in rows:
+                rs = [corner(x["corner"])[i] for x in past[r["ub"]]["runs"] if x["corner"] and (x.get("n") or 0) > 1][:5]
+                if r.get(key) is not None and rs:
+                    a[r["ub"]] = -sum(rs) / len(rs)
+            if len(a) < 2:
+                continue
+            lo, hi = min(a.values()), max(a.values())
+            for r in rows:
+                if r["ub"] in a:
+                    r[key] = (1 - w) * r[key] + w * (a[r["ub"]] - lo) / max(1e-9, hi - lo)
+    ato_shori(Z, f)
+
+
 # ---- 測る ----------------------------------------------------------------------------------------
 @han("dirt-pace-nashi", "ダートのペース想定を0.3秒遅くしない(jra_tenkai_zu.py --dirt-pace-nashi)")
 def _dirt_pace_nashi(Z):
