@@ -6,6 +6,7 @@
 #   川崎・浦和は2026年しか無いので、2025年の鞍は他場の過去走が欠ける（大井・船橋の走は引ける）。
 # ★ 2026-12-12 `--ven 川崎` のときだけ harvest_kawa3y（川崎3年分）も足す。大井・船橋の基準の数字を変えないため、
 #   ほかの場の評価には足さない（足すと 2023/12〜2025 の川崎の走が過去走に入り、大井・船橋の数字が少し動く）。
+# ★ 2027-01-01 `--ven 浦和` のときだけ harvest_ura3y（浦和3年分）と harvest_kawa3y も足す。ルール136・138 の浦和の数字は足す前（2026年だけ）のもの。
 import sys, os, glob, re, json, statistics as st, collections
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -28,7 +29,8 @@ PF = {'ooi': '大井', 'fun': '船橋', 'funa': '船橋', 'kaw': '川崎', 'kawa
 def load_all():
     seen, out = set(), []
     srcs = [('harvest_ooi3y', 'ooi'), ('harvest_funa3y', 'funa')] + \
-           ([('harvest_kawa3y', 'kawa')] if VEN == '川崎' else []) + \
+           ([('harvest_kawa3y', 'kawa')] if VEN in ('川崎', '浦和') else []) + \
+           ([('harvest_ura3y', 'ura')] if VEN == '浦和' else []) + \
            [('harvest', p) for p in ('ooi', 'fun', 'kaw', 'ura')]
     for d, p in srcs:
         for r in K.load(os.path.join(HERE, d), p):
