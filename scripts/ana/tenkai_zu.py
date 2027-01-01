@@ -29,6 +29,9 @@
 
 ★ 人に見せる版は2つある（別の口。混ぜない）
 
+  --nerai   川崎の直線の図に「ここら辺が狙い」の赤い囲みを1つ足す（2027-01-01・nerai_kakomi.py）。
+            囲むのは図の前3分の1。ペース×当日の傾向×距離で場所を変える形は `--nerai-kubun`（傾向は `--nerai-kei 前|差`）。ほかの場・スタートの図では何も出ない。
+
   --no-pct  **説明のところだけ**を差し替える（2026-11-15、ユーザーの指示 ──
             「みんなに見せるから展開予想の下に％は出さないで」「秘密にしないと」
             「こんな感じで出して　説明のところ」＋見本の画像）。
@@ -205,6 +208,7 @@ def uma_tag(waku, ub, h=40, left=True):
     return _UMA[k]
 import tenkai as T
 import keiko as K
+import nerai_kakomi
 
 W = {1: ('#ffffff', '#111'), 2: ('#1b1b1b', '#fff'), 3: ('#e03a30', '#fff'),
      4: ('#2d6fd0', '#fff'), 5: ('#f2d231', '#111'), 6: ('#2f9e57', '#fff'),
@@ -2515,7 +2519,11 @@ def main():
                      '--ring-box' in a)
                 + ring(cells, ana2_sp.get(R, set()), '--each2' in a or '--each' in a,
                        (a[a.index('--ring-color2') + 1] if '--ring-color2' in a else None),
-                       '--ring-box2' in a)), '\n'.join(hh), leg, kei, viw))
+                       '--ring-box2' in a)
+                # ★ 2027-01-01 「ここら辺が狙い」の囲み（川崎の直線の図だけ・`--nerai`）。場所の決め方は nerai_kakomi.py
+                + (nerai_kakomi.kakomi(cells, R in flip, ven, LANE, s4set, pc, g('--nerai-kei'), v['dist'], '--nerai-kotei' in a, kubun='--nerai-kubun' in a)
+                   if (CHOKU and '--nerai' in a) else '')),
+               '\n'.join(hh), leg, kei, viw))
         if NAMAE:   # 捨てた中身（帯・推定の数字）をHTMLにも残さない
             body[-1] = re.sub(r'<!--.*?-->', '', body[-1], flags=re.S)
     # ★ 2026-11-11、ユーザーの指示 ──「1コーナーでの隊列想定は一番上に書いて」。
