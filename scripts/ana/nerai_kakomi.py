@@ -181,11 +181,12 @@ def erabu(cells, left_front, ven, pace, kei, dist, kotei=False, kubun=False):
     return pl, {r['ub'] for i, (r, _, _) in enumerate(o) if 2 * third(i, n) + ((r.get('waku') or 4) >= 5) in pl}
 
 
-def kakomi(cells, left_front, ven, lane, fuda=(), pace='m', kei=None, dist=1400, kotei=False, W=948, kubun=False):
-    """cells ＝ [(馬, x, 段)]。囲みの HTML を返す。fuda ＝ 4角先頭候補の札が付く馬番"""
+def kakomi(cells, left_front, ven, lane, fuda=(), pace='m', kei=None, dist=1400, kotei=False, W=948, kubun=False, umaban=None):
+    """cells ＝ [(馬, x, 段)]。囲みの HTML を返す。fuda ＝ 4角先頭候補の札が付く馬番。umaban を渡すとその馬だけを囲み、字は「穴」"""
     if ven not in SUU or len(cells) < 4:
         return ''
-    _, uma = erabu(cells, left_front, ven, pace, kei, dist, kotei, kubun)
+    uma = {umaban} if umaban else erabu(cells, left_front, ven, pace, kei, dist, kotei, kubun)[1]
+    if umaban and umaban not in {c[0]['ub'] for c in cells}: raise SystemExit('--nerai-uma %s は出馬表にいません' % umaban)
     if not uma: return ''
     H = (max(c[2] for c in cells) + 1) * lane + 24
     box = [(r['ub'] in uma, _rects(x, ln, r['name'], lane, r['ub'] in fuda)) for r, x, ln in cells]
@@ -195,7 +196,7 @@ def kakomi(cells, left_front, ven, lane, fuda=(), pace='m', kei=None, dist=1400,
     pts = _umeru(pts, fl(OUT))
     P = _wana(pts, fl(IN), fl(OUT), [(x, y, x, y) for x, y in michi[::2]], H)
     # 「狙い」の字 … 線の上の、馬にかからない所。囲みの前の下に近い順
-    zen = fl(IN) + fl(OUT); gx = (min if left_front else max)(x for x, _ in P); gy = max(y for _, y in P)
+    zen = fl(IN) + fl(OUT); gx = (min if left_front else max)(x for x, _ in P); gy = (min if umaban else max)(y for _, y in P)     # 1頭だけのときは札が下に付くので、字は上
     ok = lambda x, y: (all(x + TAG_W / 2 + 4 < q[0] or x - TAG_W / 2 - 4 > q[2] or y + TAG_H / 2 + 2 < q[1] or y - TAG_H / 2 - 2 > q[3] for q in zen)
                        and TAG_H / 2 < y < H - TAG_H / 2 and 30 < x < 915)
     c = [(math.hypot(x - gx, y - gy), x, y) for x0, y0 in P[::2] for dx in (0, 14, -14, 28, -28) for dy in (0, 12, -12)
@@ -206,8 +207,8 @@ def kakomi(cells, left_front, ven, lane, fuda=(), pace='m', kei=None, dist=1400,
     return ('<svg class="nerai" style="position:absolute;left:0;top:0;width:100%%;height:100%%;overflow:visible;pointer-events:none">'
             '<path d="%s" fill="none" stroke="#ff2b2b" stroke-width="%d" stroke-linejoin="round"/></svg>'
             '<div class="neraiT" style="position:absolute;left:%dpx;top:%dpx;width:%dpx;height:%dpx;border-radius:5px;'
-            'background:#ff2b2b;color:#fff;font:900 16px/%dpx system-ui,sans-serif;text-align:center">狙い</div>'
-            % (d, LINE, tx - TAG_W / 2, ty - TAG_H / 2, TAG_W, TAG_H, TAG_H))
+            'background:#ff2b2b;color:#fff;font:900 16px/%dpx system-ui,sans-serif;text-align:center">%s</div>'
+            % (d, LINE, tx - TAG_W / 2, ty - TAG_H / 2, TAG_W, TAG_H, TAG_H, '穴' if umaban else '狙い'))
 
 
 if __name__ == '__main__':               # その日の結果から当日の傾向を数える

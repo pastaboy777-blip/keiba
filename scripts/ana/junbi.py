@@ -176,6 +176,8 @@ def main():
         c += ['--cyokyo', cyo] if os.path.exists(cyo) else []
         c += ['--kasanari-old'] if '--kasanari-old' in a else []
         ato = [x for x in ('--namae-only', '--nerai') if x in a]                 # --nerai ＝ 狙いの囲み（頼まれた時だけ）
+        u = dict(x.split(':') for x in (g('--ana') or '').split(',') if x).get(str(R))        # --ana 1:4,2:2 ＝ 鞍ごとに選んだ穴1頭を囲む
+        ato += [x for x in ('--nerai',) if u and x not in ato] + (['--nerai-uma', u] if u else [])
         c += ['--'] + ato if ato else []
         return R, run(c, '%s/%dR.log' % (out, R))
     with ThreadPoolExecutor(3) as ex:
