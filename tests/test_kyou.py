@@ -54,10 +54,10 @@ class Kekka(unittest.TestCase):
 
     def test_知らせの答え合わせ(self):
         h = lambda u, *c: {'ub': u, 'past': [{'chaku': x} for x in c]}
-        card = {'1': {'horses': [h(1, 1, 9), h(2, 3, 9, 9), h(3), h(4), h(5, 1)]}}
+        card = {'1': {'horses': [h(1, 1, 9), h(2, 3, 9, 9), h(3), h(4), h(5, 1)]}, '2': {'horses': [h(1, 9), h(2, 9, 9)]}}
         self.assertEqual(kyou.kinso(card['1'], [1, 2, 3]), [(1, 1, 2), (2, 1, 3)])
-        res = {1: {'horses': {'1': {'chaku': 2, 'nin': 2}, '2': {'chaku': 5, 'nin': 3}, '5': {'chaku': 1, 'nin': 1}}}}
-        o = kyou.shirase_hyo(card, res, {1: (None, {'hs': [{'ub': u} for u in (1, 2, 3, 4, 5)]})})
+        res = {1: {'horses': {'1': {'chaku': 2, 'nin': 2}, '2': {'chaku': 5, 'nin': 3}, '5': {'chaku': 1, 'nin': 1}}}, 2: {'horses': {'1': {'chaku': 1, 'nin': 2}, '2': {'chaku': 2, 'nin': 3}}}}
+        o = kyou.shirase_hyo(card, res, {1: (None, {'hs': [{'ub': u} for u in (1, 2, 3, 4, 5)]}), 2: (None, {'hs': [{'ub': 1}, {'ub': 2}]})})
         self.assertEqual([x.split('|')[2:4] for x in o[-3:]], [[' 100.0%(1中1) ', ' 0 '], [' 0.0%(1中0) ', ' 0 '], [' 100.0%(1中1) ', ' 1 ']])
 
     def test_過去走の無い馬の経歴(self):

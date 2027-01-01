@@ -478,11 +478,11 @@ def shirase_hyo(card, res, Z):
         H = res[R]['horses']; jun = [x['ub'] for x in Z[R][1]['hs']]; c = lambda u: (H.get(str(u)) or {}).get('chaku')
         if str(R) not in card: continue
         for u, k, n in kinso(card[str(R)], jun[:2]):
-            if c(u): (A if 2 * k >= n else B).append((R, u, c(u)))
+            if c(u) and (2 * k >= n or n >= 3): (A if 2 * k >= n else B).append((R, u, c(u)))      # 1〜2走で少ない馬は判断しない
         C += [(R, u, c(u)) for i, u in enumerate(jun) if i >= 4 and (H.get(str(u)) or {}).get('nin') == 1 and c(u)]
     f = lambda nm, X: '| %s | %s | %d |' % (nm, pct(sum(x[2] <= 3 for x in X), len(X)), sum(x[2] == 1 for x in X))
     return ['', '**図に添えた知らせの答え合わせ**', '', '| 馬 | 3着内 | 1着 |', '|---|---|---|', f('直線の上位2頭・近走の半分以上で3着以内', A),
-            f('直線の上位2頭・半分未満（知らせた馬）', B), f('1番人気が直線の図で5番目以降', C)] if A or B or C else []
+            f('直線の上位2頭・半分未満（3走以上。知らせた馬）', B), f('1番人気が直線の図で5番目以降', C)] if A or B or C else []
 
 
 def nerai(a):
@@ -539,7 +539,7 @@ def yomi(D, card, todo, shin, ymd, ven, S, bR, memo, warn, ng, cy):
         if us: ki.append('穴%sは直線でも後ろ3分の1' % '・'.join(map(mb, us)))
         if (ven, v['dist']) == ('川崎', 2000): ki.append('ルール41の距離')
         t2 = [x['ub'] for x in z2['hs'][:2]]
-        few = [(u, k, n) for u, k, n in kinso(v, t2) if 2 * k < n]
+        few = [(u, k, n) for u, k, n in kinso(v, t2) if n >= 3 and 2 * k < n]
         if few: ki.append('上位2頭でも近走で3着以内が少ない' + '・'.join('%s(%d/%d)' % (mb(u), k, n) for u, k, n in few))
         ki += wareru(nin, [x['ub'] for x in z2['hs']])
         o.append('| %s | %s | %d | %s | **%s** → %s | %s | %s |' % (R, v['start'], v['dist'], narabi(z1, 4),
