@@ -64,6 +64,7 @@ def yomu(card=None):
         if r['ven'] == '川崎':
             for x in r['rows']: KAWA.setdefault(x['name'], set()).add(r['day'])
     J = {}
+    al = [R for R in al if os.path.exists(os.path.join(HERE, 'harvest_kako5', 'kawa%s.json' % R['day']))]   # 過去5走をまだ取っていない日（2027/1/2〜）は除く
     for R in al:
         d = R['day']
         if d not in J: J[d] = json.load(open(card if card and d == '20270101' else os.path.join(HERE, 'harvest_kako5', 'kawa%s.json' % d)))

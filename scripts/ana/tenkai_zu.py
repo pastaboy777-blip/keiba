@@ -1055,6 +1055,23 @@ KAWA3Y_OLD = False
 KAWA3Y = dict(other=0.4, jkmid1=dict(w=0.15, lo=0.4, hi=0.7))
 
 
+# ★ 2027-01-02（ルール146）。川崎の**直線の図・人気なし（前日）**で、中央（JRA）の過去走の4角の相対位置に −0.13 を足す（前へ寄せる）。
+#   中央で後ろにいた馬を後ろに置きすぎていた（3年分・1,097鞍で、中央の走がある馬は図が 0.06〜0.09 後ろすぎ）。
+#   値は `ev_choku2.py --saigo` の「古い期間ぜんぶ」。人気が入った馬・スタートの図・ほかの場では効かない。`--kawa-jra-old` で止まる。
+#   動くのは pos（図の位置）だけ。説明に書く過去走の4角の平均（pos_c4）・上げ幅・4角先頭候補は、過去の事実のまま。
+JRA4_KAWA = -0.13
+VEN_JRA4 = {}            # 場 → 足す値。main() で川崎を足す
+
+
+def _jra4(P, ven, nin):
+    """直線の図の4角の列（新しい順）。中央の走に VEN_JRA4 を足したもの。使わない場・図・口では None。"""
+    b = None if (not CHOKU or nin or OLD_C4 or POS_MEDIAN or not NINMIX) else VEN_JRA4.get(ven)
+    if b is None:
+        return None
+    return [rel(p, 'c4') + (b if (p.get('venue') or '').startswith(('Ｊ', 'J')) else 0.0)
+            for p in P if rel(p, 'c4') is not None]
+
+
 def _ippon(jk, waku, ven):
     """位置を1本の走から出している馬（人気なし）を寄せる先と重み。使わない場・図・口では None。"""
     global _NCOEF
@@ -1332,6 +1349,7 @@ def row_of(h, dist, od, ven=None):
     """★ `ven` は 2026-11-15 に足した（地点をそろえるため・上の NCOR の★★）。
       渡さないと（`ninki.py` など外から3つで呼ぶ経路）**地点を混ぜる従来のまま**になる。"""
     P = h.get('past') or []
+    o = od.get(h['ub']) or {}
     # ★ 隊列は1コーナーで組む（2026-11-11・CLAUDE.md ルール23）。
     #   4角の中央値で組むと「前に行って下がる馬」が中団に描かれる。
     #   11/10 11Rの⑩ヒーローコールは1角0.00（5走中3走ハナ）の逃げ馬なのに
@@ -1347,6 +1365,7 @@ def row_of(h, dist, od, ven=None):
     c1 = [x for x in c1 if x is not None]
     c4 = [rel(p, 'c4') for p in P]
     c4 = [x for x in c4 if x is not None]
+    c4z = _jra4(P, ven, o.get('nin') or h.get('nin')) or c4     # ルール146 図の位置にだけ使う4角
     # ★ ルール109 大敗した走の重み（大井のスタートの図だけ）。c1 / c4 と同じ順に並べる
     kw = _kw(ven)
     c1w = [kw(p) for p in Pm if rel(p, 'c1') is not None] if kw else None
@@ -1370,7 +1389,6 @@ def row_of(h, dist, od, ven=None):
     #   **代用したことを札で言う**だけにして、位置はちゃんと出す。
     daiyo = bool(NT) and not c1 and bool(c4)
     e, l, _c, n, ext = T.prof(h, dist)
-    o = od.get(h['ub']) or {}
     waku = h.get('waku') or o.get('waku') or 4
     # ★ ルール92の距離の増減。前走（past[0]・新しい順）の距離が取れたときだけ
     try:
@@ -1405,7 +1423,7 @@ def row_of(h, dist, od, ven=None):
                 #   代表値の出し方（pos_of）は1枚目とまったく同じにそろえる（上の CHOKU の★★）。
                 #   OLD_C4 を先に見ているので `--c4` / `--old` の経路は1バイトも変わらない。
                 pos=((st.median(c4) if c4 else (st.median(c1) if c1 else None)) if OLD_C4
-                     else _mix(pos_of(c4) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
+                     else _mix(pos_of(c4z) if c4 else pos_of(c1), pos_of(c1) if c1 else None,
                                (o.get('nin') or h.get('nin')), True, len(c4) or len(c1), dd, adj=pza,
                                jkm=_jkm(h.get('jk') or o.get('jk'), ven),
                                ipn=_ippon(h.get('jk') or o.get('jk'), waku, ven)) if CHOKU
@@ -1993,6 +2011,8 @@ def main():
         VEN_MAP = dict(VEN_MAP, 川崎=True)
         VEN_JKMID1 = dict(VEN_JKMID1, 川崎=KAWA3Y['jkmid1'])
         VEN_NASHI = VEN_NASHI | {('川崎', True)}
+    global VEN_JRA4
+    VEN_JRA4 = {} if '--kawa-jra-old' in a else {'川崎': JRA4_KAWA}     # ルール146
     if '--other-ura-old' not in a:   # 浦和のスタートの図に地点の違う走を混ぜる（上の OTHER_URA の★）
         VEN_OTHER = dict(VEN_OTHER, 浦和=OTHER_URA)
     if KEIKOU:
