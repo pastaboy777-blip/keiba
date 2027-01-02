@@ -89,8 +89,8 @@ def main(D, R, hon):
         V = atsume(); J = load(D + '/uma.json') if os.path.exists(D + '/uma.json') else {}; tr = ''; owa = any(g.get('chaku') for g in G.values())
         for h in hs:
             ve, di, c, n, t, io = zenso(h, V, J.get('%s-%s' % (R, h['name']))); g = G.get(str(h['ub']), {})
-            tr += gyo(h, ('この日 %s %s人気　' % (chaku(g.get('chaku')), g.get('nin') or '−') if owa else '%s人気　' % (h['nin'] or '−')) + '前走 %s%s　%s' % (ve, di, '%d着/%d頭' % (c, n) if owa else chaku(c, n)), t, io)
-        dai = '前走の位置取りと内外'; sub = '%d頭' % len(hs) + ('' if owa else '　人気は%s時点' % load(D + '/state.json')['card_at'][-5:])
+            tr += gyo(h, ('この日 %s %s人気　' % (chaku(g.get('chaku')), g.get('nin') or '−') if owa else '%s人気　' % h['nin'] if h['nin'] else '') + '前走 %s%s　%s' % (ve, di, '%d着/%d頭' % (c, n) if owa else chaku(c, n)), t, io)
+        dai = '前走の位置取りと内外'; sub = '%d頭' % len(hs) + ('' if owa else '　人気は%s時点' % load(D + '/state.json')['card_at'][-5:] if any(h['nin'] for h in hs) else '　オッズ未発表')
     ht = '<meta charset=utf-8><style>%s</style><h1>%s%sR　%s</h1><div class=s>%s　%s発走　%dm　%s</div>' % (CSS, ven, R, dai, ju, v['start'], v['dist'], sub)
     ht += '<div class=l>数字＝前から何番手　<span style="background:#1f6fd1">内</span><span style="background:#7a7a86">中</span><span style="background:#ff6b2c;color:#111">外</span>＝横に並んだ馬の中での位置<br><span style="color:#8d8d99;padding:0">単独</span>＝横に並ぶ馬なし（内外は分からない）</div>'
     ht += '<table><tr><th style="text-align:left">馬</th><th>1角</th><th>%s</th><th>3角</th><th>4角</th></tr>%s</table>' % ('2角<br><small>900は向正面</small>' if v['dist'] == 900 else '2角', tr)
