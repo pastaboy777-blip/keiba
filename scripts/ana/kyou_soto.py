@@ -54,16 +54,23 @@ def gaitou(card, Rs, d=None):
     return o
 
 
+def chikai(sa):
+    """前走の負けが2.0秒以内か。1/1・1/2川崎：以内17頭で3着内6・1着4、超えた6頭は全部着外。頭数が少なく、消す理由にはしない。"""
+    try: return float(sa) <= 2.0
+    except (TypeError, ValueError): return True
+
+
 def shirase(card, Rs, d=None):
     G = gaitou(card, Rs, d)
     return ['', '**前走で外々を追走して負けた馬（巻き返しの候補。該当馬がいたら必ず伝える）**'] + [
-        '- %s%dR%s%s: %s %s秒差' % ('★ ' if '外から進出' in s else '', R, mb(u), n, s, sa) for R, u, n, s, sa in G] + ['★＝外から一気に上がって止まった形'] if G else []
+        '- %s%dR%s%s: %s %s秒差%s' % ('★ ' if '外から進出' in s else '', R, mb(u), n, s, sa, '' if chikai(sa) else '（2秒より負けている＝薄い）') for R, u, n, s, sa in sorted(G, key=lambda g: not chikai(g[4]))] + ['★＝外から一気に上がって止まった形'] if G else []
 
 
 def kotae(card, res, d=None):
-    G = [(R, u, (res[R]['horses'].get(str(u)) or {})) for R, u, n, s, sa in gaitou(card, sorted(res), d)]; G = [g for g in G if g[2].get('chaku')]
-    return ['', '**前走で外々を追走して負けた馬の答え合わせ** %d頭中 3着内%d・1着%d: ' % (len(G), sum(h['chaku'] <= 3 for *_, h in G), sum(h['chaku'] == 1 for *_, h in G))
-            + ' '.join('%dR%s%d着(%s人気)' % (R, mb(u), h['chaku'], h.get('nin')) for R, u, h in G)] if G else []
+    G = [(R, u, (res[R]['horses'].get(str(u)) or {}), chikai(sa)) for R, u, n, s, sa in gaitou(card, sorted(res), d)]; G = [g for g in G if g[2].get('chaku')]
+    K = [h for _, _, h, k in G if k]
+    return ['', '**前走で外々を追走して負けた馬の答え合わせ** %d頭中 3着内%d・1着%d（うち2.0秒以内の負け %d頭中 3着内%d・1着%d）: ' % (len(G), sum(h['chaku'] <= 3 for _, _, h, _ in G), sum(h['chaku'] == 1 for _, _, h, _ in G), len(K), sum(h['chaku'] <= 3 for h in K), sum(h['chaku'] == 1 for h in K))
+            + ' '.join('%dR%s%d着(%s人気)' % (R, mb(u), h['chaku'], h.get('nin')) for R, u, h, _ in G)] if G else []
 
 
 if __name__ == '__main__':

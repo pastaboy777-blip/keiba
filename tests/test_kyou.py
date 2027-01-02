@@ -120,6 +120,9 @@ class Kekka(unittest.TestCase):
         card = {'5': {'horses': [{'ub': 3, 'name': 'ウマ6', 'past': [{'date': '26.12.16', 'sa': 1.2}]}, {'ub': 4, 'name': 'ウマ6', 'past': [{'date': '26.12.20', 'sa': 1}]}, {'ub': 5, 'name': 'ウマ1', 'past': []}]}}
         self.assertEqual([x[:2] for x in so.gaitou(card, [5], so.hirou([r]))], [(5, 3)]); self.assertIn('★ 5R③ウマ6', '\n'.join(so.shirase(card, [5], so.hirou([r]))))
         self.assertEqual(so.shirase({}, [5], {}), [])
+        card['5']['horses'][0]['past'][0]['sa'] = 2.1; self.assertIn('薄い', '\n'.join(so.shirase(card, [5], so.hirou([r]))))
+        self.assertEqual([so.chikai(x) for x in (2.0, '2.0', 2.1, None)], [True, True, False, True])
+        self.assertIn('1頭中 3着内1・1着1（うち2.0秒以内の負け 0頭中', so.kotae(card, {5: {'horses': {'3': {'chaku': 1, 'nin': 8}}}}, so.hirou([r]))[1])
 
     def test_狙う所は馬場と前に行く馬の数で決まる(self):
         self.assertEqual(kyou.nerau('川崎', '良', 3)[0], True); self.assertIn('前〜中', kyou.nerau('川崎', '良', 3)[1])
