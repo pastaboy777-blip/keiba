@@ -19,6 +19,7 @@
   - 候補の札(notes/live/jra_course_pos.md の研究から。--no-kouho で消す)
       終い候補 = 芝16頭以上・予想4角が後ろ1/3(鞍の中の順位)・ag ≤ 3
       押上候補 = そのコースの「4角前1/3の3着内率」(models/course_pos.json)が 0.40 以上・gain ≥ 0.20
+                 (盤面で順位が前へ動かない馬は字だけ「近走押上」。--ugoki-kotoba-nashi で前のとおり)
   - ペース = core/tenkai.forecast の pace_index(逃げ候補・先行勢・距離・単騎逃げ)。
 """
 
@@ -968,6 +969,20 @@ def lateral_layout(rows, fc, n, *, band=0.10, min_gap=104, key="pos"):
     return cells, len(groups)
 
 
+MEMORI_YOKE_NASHI = False   # --memori-yoke-nashi: ペースの目盛り(白い縦線)が字に重なっても字をずらさない(2027-01-02 より前の形)
+
+
+def memori_ji(mark, hide=False) -> str:
+    """ペースのバーの字3つ。目盛り(mark=左から何割)が字の真ん中の近くに来る区分だけ、字を目盛りと反対側へバーの8%ぶんずらす。
+    目盛りの位置は動かさない。text-indent は中央寄せだと半分だけ効くので16%。"""
+    out = []
+    for i, t in enumerate(("ゆっくり", "ふつう", "速い")):
+        d = mark - (2 * i + 1) / 6
+        sty = "" if MEMORI_YOKE_NASHI or hide or abs(d) >= 0.045 else ' style="text-indent:%s16%%"' % ("-" if d >= 0 else "")
+        out.append("<span%s>%s</span>" % (sty, t))
+    return "".join(out)
+
+
 def render_race(rno, name, dist, surface, baba, n, fc, rows, rk) -> str:
     hs = sorted([r for r in rows if r["pos"] is not None], key=lambda r: -r["pos"])
     two_d = LATERAL_MODEL.exists()
@@ -1081,7 +1096,7 @@ def render_race(rno, name, dist, surface, baba, n, fc, rows, rk) -> str:
             '<div class="race kawa%s">%s<div class="rh"><span class="rn">%sR</span>'
             '<span class="rd"><span class="st">%s</span>%s%dm ／ %d頭 ／ %s</span>%s'
             '<span class="pace p-%s"><b>%s</b> %s</span>%s</div>'
-            '<div class="pbar p-%s"><div class="bar"><span>ゆっくり</span><span>ふつう</span><span>速い</span>'
+            '<div class="pbar p-%s"><div class="bar">%s'
             '<i style="left:%.1f%%"></i></div><div class="flow">→ <b>%s</b>　<small>%s</small></div>%s</div>'
             '%s%s<div class="kenkai"><div class="kt">見解</div><p>%s</p></div>%s</div>'
             % ((" nopace" if globals().get("_CUR_RNO") in HIDE_PACE else "")
@@ -1093,7 +1108,7 @@ def render_race(rno, name, dist, surface, baba, n, fc, rows, rk) -> str:
                (('<span class="tbase"><b>%d:%04.1f</b> の時計をベースにしています%s</span>'
                  % (*divmod(round(est["time"], 1), 60), _lap_text(est)))
                 if (est and globals().get("_CUR_RNO") in HIDE_PACE) else ""),
-               pcls, mark * 100, flow.split("→ ")[-1], lvl,
+               pcls, memori_ji(mark, globals().get("_CUR_RNO") in HIDE_PACE), mark * 100, flow.split("→ ")[-1], lvl,
                (_today_line(fc) or (('<div class="lanebias">今開催は4角で%sが来ている(前の開催日の3着内 %d頭のうち外 %d%%、ふだん49%%) → %s◎の札</div>'
                  % (fc.lane[0], fc.lane[2], fc.lane[1] * 100, fc.lane[0])) if getattr(fc, "lane", (None,))[0] else "")),
                board_html, getattr(fc, "trend", "") or "", kawa_memo(fc, rows, rk, dist, surface), jiten_html()))
@@ -1106,13 +1121,13 @@ def render_race(rno, name, dist, surface, baba, n, fc, rows, rk) -> str:
         '<div class="race"><div class="rh"><span class="rn">%sR</span>'
         '<span class="rd">%s　<b>%s%dm</b> ／ %d頭 ／ %s</span>'
         '<span class="pace p-%s"><b>%s</b> %s</span></div>'
-        '<div class="pbar p-%s"><div class="bar"><span>ゆっくり</span><span>ふつう</span><span>速い</span>'
+        '<div class="pbar p-%s"><div class="bar">%s'
         '<i style="left:%.1f%%"></i></div><div class="flow"><b>%s</b>　<small>%s</small></div>%s%s</div>'
         '%s'
         '<div class="kenkai"><div class="kt">見解</div>%s</div>%s</div>'
         % (rno, H.escape(name), surface, dist, n, H.escape(baba or ""),
            pcls, ptag, {"スロー": "スロー", "ミドル": "平均", "ハイ": "ハイ"}[fc.pace] + "想定",
-           pcls, mark * 100, flow, flow_sub, est_html, wind_html(fc),
+           pcls, memori_ji(mark), mark * 100, flow, flow_sub, est_html, wind_html(fc),
            board_html, memo, miss + jiten_html()))
 
 
@@ -1764,7 +1779,7 @@ def kb_debug(rows):
 ICHI = None   # --dump-ichi: 盤面に描いた値(向き・前後・段・札)をためる入れ物 {R: {...}}。None なら何もしない
 
 
-def ichi_board(cells, tags, k, flip, inv, nl, yon, span, pad_x) -> dict:
+def ichi_board(cells, tags, k, flip, inv, nl, yon, span, pad_x, jun) -> dict:
     """盤面1枚ぶんの、描画に使った値。前から順。jun=前から何番目(左右の座標が同じ馬は同じ順位)、
     f=描いた前後の位置(1=先頭側の端 0=後ろの端)、uchi_dan=内から何段目(1=いちばん内)。"""
     fr = lambda x: (1 - (x - pad_x) / span) if flip else (x - pad_x) / span  # noqa: E731
@@ -1776,7 +1791,7 @@ def ichi_board(cells, tags, k, flip, inv, nl, yon, span, pad_x) -> dict:
             "mae": "左" if flip else "右", "uchi": "下" if inv else "上", "dan": nl,
             "uma": [{"ub": r["ub"], "name": r["name"], "jun": xs.index(f) + 1, "f": f, "uchi_dan": d,
                      "fuda": tags.get(r["ub"], []), "zairyo_nashi": r.get(k) is None,
-                     "ao": r.get("gain") is not None and r["gain"] >= 0.20}
+                     "ao": oshiage(r, jun)}
                     for (r, _, d), f in zip(cs, xs)]}
 
 
@@ -1797,6 +1812,41 @@ def ichi_race(fc, rows, rk, name, dist, surface, baba) -> dict:
             "ana": nk_ana(rows), "arekata": [[FUDA[k][0], FUDA[k][2]] for k in (getattr(fc, "arekata", None) or [])],
             "aka": sorted(CIRCLE.get(rn, set())), "shiro": sorted(CIRCLE2.get(rn, set())),
             "jiten": jiten_line(globals().get("_DATA_PATH"), globals().get("_CUR_DATE"), globals().get("_CUR_PLACE"))}
+
+
+UGOKI_KOTOBA_NASHI = False   # --ugoki-kotoba-nashi: 「押し上げる型」「押上候補」と青い矢印を、盤面で前へ動かない馬にも出す(2027-01-02 より前の形)
+
+
+def ban_f(rows, k, mid) -> dict:
+    """盤面に描く前後の位置(1=前)を 馬番→値 で返す。k の値がある馬はその値。無い馬は、mid なら中団(nashi_mid)、
+    そうでなければ横に散らす(馬番順。1頭なら最後方)。"""
+    fv = st.median([r[k] for r in rows if r.get(k) is not None]) if mid else None
+    naka = lambda r: mid and (bool(r.get("jnashi")) or not NASHI_USHIRO)  # noqa: E731
+    spread = [r["ub"] for r in rows if r.get(k) is None and not naka(r)]
+    return {r["ub"]: r[k] if r.get(k) is not None else nashi_mid(r, fv, k) if naka(r) else
+            ((0.9 - 0.8 * spread.index(r["ub"]) / (len(spread) - 1)) if len(spread) > 1 else 0.0) for r in rows}
+
+
+def ban_naka(rows, k) -> bool:
+    """k の値が無い馬を中団に置く鞍か(値のある馬が2頭以上いて、中団に置く馬がいる)。"""
+    return (sum(r.get(k) is not None for r in rows) >= 2
+            and any(r.get(k) is None and (r.get("jnashi") or not NASHI_USHIRO) for r in rows))
+
+
+def ban_jun(rows) -> tuple:
+    """1枚目の盤面と4コーナーの盤面に描く、前から何番目か(馬番→順位。同じ位置は同じ順位。--dump-ichi の jun と同じ)。"""
+    out = []
+    for k in ("pos1" if any(r.get("pos1") is not None for r in rows) else "pos", "pos"):
+        f = {u: round(v, 6) for u, v in ban_f(rows, k, ban_naka(rows, k)).items()}
+        out.append({u: 1 + sum(w > v for w in f.values()) for u, v in f.items()})
+    return tuple(out)
+
+
+def oshiage(r, jun) -> bool:
+    """「押し上げ」と書いてよい馬か: 近走の癖(gain ≥ 0.20)があり、盤面でも1枚目→4コーナーで順位が前へ動く。"""
+    if r.get("gain") is None or r["gain"] < 0.20:
+        return False
+    return UGOKI_KOTOBA_NASHI or jun[1][r["ub"]] < jun[0][r["ub"]]
 
 
 def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
@@ -1844,7 +1894,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     # 条件の材料なし(r["jnashi"]、mark_jouken_nashi)の馬も同じく中団に置く(--jouken-ushiro なら印が付かず前のまま)。
     known_k = [r[k] for r in rows if r.get(k) is not None]
     to_mid = lambda r: bool(r.get("jnashi")) or not NASHI_USHIRO  # noqa: E731
-    naka = len(known_k) >= 2 and any(to_mid(r) for r in nod)
+    naka = ban_naka(rows, k)
     # 古い材料(r["furui"]、mark_furui)の馬は中央値でなく、2年以内の古い走の実際の位置に置く(--furui-nashi なら付かない)
     furui_f = lambda r, fv: nashi_mid(r, fv, k)  # noqa: E731
 
@@ -1856,14 +1906,9 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
             fv = st.median(known_k)
             order = sorted(hs, key=lambda r: ((0, -r[k], 0) if r.get(k) is not None else
                                              (0, -furui_f(r, fv), 1) if to_mid(r) else (1, spread.index(r), 0)))
+        fs = ban_f(rows, k, mid)
         for r in order:   # 前の馬から順に置く
-            if r.get(k) is not None:
-                f = r[k]
-            elif mid and to_mid(r):
-                f = furui_f(r, fv)
-            else:   # 過去走が無い馬は並びが読めないので、横に散らして置く(馬番順)
-                j = spread.index(r)
-                f = (0.9 - 0.8 * j / max(1, len(spread) - 1)) if len(spread) > 1 else 0.0
+            f = fs[r["ub"]]
             x = P + (1 - f) * span if flip else P + f * span   # flip: 左が前(スタンドから見て右→左に走る)
             i = 0 if r.get("outer_score", 0) <= med else 1
             while True:
@@ -1894,8 +1939,9 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
     LN = DAI_LN if DAI else NOMI_LN if NAMAE_NOMI else 76
     hh = []
     tags = {}   # --dump-ichi 用: 馬番 → 盤面に出した札の文字
+    jun = ban_jun(rows)
     for r, x, lane in cells:
-        up = r.get("gain") is not None and r["gain"] >= 0.20
+        up = oshiage(r, jun)
         cc = "#4fa8ff" if up else "#b9b9c4"
         wc = WAKU.get(r["waku"], ("#15110d", "#f2f2f4"))
         img = uma_img(r["waku"], r["ub"], px=DAI_PX if DAI else 64, face_left=flip)
@@ -1917,7 +1963,9 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
         if r.get("zmae"):   # --zenso-mae で前に寄せた馬(小さな札)
             tag += '<span class="knd" style="background:#5d6270;font-size:7.5px">前走前</span>'
         if not KOUHO_OFF:
-            tag += "".join('<span class="kko">%s</span>' % t for t in r.get("kouho") or [])
+            # 押上候補でも盤面で前へ動かない馬は、札の字だけ「近走押上」(候補 r["kouho"] はそのまま)
+            tag += "".join('<span class="kko">%s</span>' % ("近走押上" if t == "押上候補" and not up else t)
+                           for t in r.get("kouho") or [])
         if r.get("maeme"):   # 前走の1角が予想1角より 0.2 以上前(表示だけ。--mae-me-nashi で付かない)
             tag += '<span class="knd" style="background:#2f6f4f;color:#fff">前へ行く目あり</span>'
         if r.get("bure"):   # 近5走(同じ芝ダ)の1角のばらつきが大きい(表示だけ。--bure-nashi で付かない)
@@ -1965,7 +2013,7 @@ def kawa_board(rows, fc, n, rk, key="pos1", yon=False) -> str:
                      wc[0], wc[1], r["ub"], H.escape(r["name"]), tag))
     if ICHI is not None:
         ICHI.setdefault(globals().get("_CUR_RNO"), {})["4kaku" if yon else "1kaku"] = ichi_board(
-            cells, tags, k, flip, inv, max(1, len(lanes)), yon, span, P)
+            cells, tags, k, flip, inv, max(1, len(lanes)), yon, span, P, jun)
     if not yon:
         _, fc.zone_horses = draw_zone([(r, x, l) for r, x, l in (cells if zone_cells is None else zone_cells)],
                                       fc, ellipse=True)   # 見解用に計算だけ(描かない)
@@ -2186,7 +2234,14 @@ def kawa_memo(fc, rows, rk, dist, surface) -> str:
     if hn:
         out.append("ハナ候補は%s" % "".join(circ(r["ub"]) for r in hn[:3]))
     ups = [r for r in rows if r.get("gain") is not None and r["gain"] >= 0.20]
+    jun = ban_jun(rows)
     for r in sorted(ups, key=lambda r: -r["gain"])[:2]:
+        j1, j4 = jun[0][r["ub"]], jun[1][r["ub"]]
+        if not UGOKI_KOTOBA_NASHI and j4 >= j1 and r.get(k) is not None and r.get("pos") is not None:   # 盤面で前へ動かない
+            out.append("%s%sは近走、道中で上げることが多いが、今回の予想は%s"
+                       % (circ(r["ub"]), H.escape(r["name"]),
+                          "先頭のまま" if j1 == j4 == 1 else "%d番手のまま" % j1 if j1 == j4 else "%d番手から%d番手に下がる" % (j1, j4)))
+            continue
         if not MIYASUSA_NASHI and (r.get("pos") or 0) <= (r.get(k) or 0):   # 近走の癖はあるが、今回の並びでは前へ出ない
             out.append("%s%sは近走、道中で位置を上げることが多い" % (circ(r["ub"]), H.escape(r["name"])))
             continue
@@ -2839,7 +2894,13 @@ def main() -> None:
     ap.add_argument("--keikou-2r", action="store_true", help="今日の傾向を2鞍からでも言い切る（前の形）")
     ap.add_argument("--miyasusa-nashi", action="store_true",
                     help="2026-12-22 の見やすさの直し(盤面の端の内・外の字／空の過去の回／逃げ馬の「も並ぶ」／少ない鞍の「参考」)を元に戻す")
+    ap.add_argument("--ugoki-kotoba-nashi", action="store_true",
+                    help="「押し上げる型」「押上候補」と青い矢印を、盤面の順位が前へ動かない馬にも出す(2027-01-02 より前の形)")
+    ap.add_argument("--memori-yoke-nashi", action="store_true",
+                    help="ペースの目盛りが「ゆっくり・ふつう・速い」の字に重なっても字をずらさない(2027-01-02 より前の形)")
     a = ap.parse_args()
+    global UGOKI_KOTOBA_NASHI, MEMORI_YOKE_NASHI
+    UGOKI_KOTOBA_NASHI, MEMORI_YOKE_NASHI = a.ugoki_kotoba_nashi, a.memori_yoke_nashi
     global MIYASUSA_NASHI, DIRT_PACE, BABA_KARI, KEIKOU_2R
     BABA_KARI = "（仮・前開催日）" if a.baba_kari else ""
     if a.dirt_pace_nashi:
