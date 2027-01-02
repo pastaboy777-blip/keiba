@@ -25,7 +25,7 @@ def kaku(s):
 def sagasu(a, b):
     L = []
     for p in sorted(glob.glob(HERE + '/harvest_kawa3y/kawa*_res.json')):
-        day = re.search(r'(\d{8})', p).group(1)
+        day = re.search(r'(\d{8})', os.path.basename(p)).group(1)
         if not a <= day <= b: continue
         k = os.path.join(ROOT, 'out', 'kbsei', 'kawa%s.json' % day); K = json.load(open(k)) if os.path.exists(k) else {}
         for R, v in json.load(open(p)).items():
@@ -59,7 +59,7 @@ if __name__ == '__main__':
     if '--tsugi' in sys.argv:            # 次の走 ＝ 3年分の結果 ＋ 検証ずみの日（out/<日>_<場>/an/all.json）
         D = {}
         for p in glob.glob(HERE + '/harvest_*3y/*_res.json'):
-            d = re.search(r'(\d{8})', p).group(1)
+            d = re.search(r'(\d{8})', os.path.basename(p)).group(1)
             if d > a: D.setdefault((d, os.path.basename(p)[:3]), [(r['name'], r['nk'], r['chaku'], int(R), v['dist'], len(v['rows'])) for R, v in json.load(open(p)).items() for r in v['rows']])
         for p in glob.glob(ROOT + '/out/*/an/all.json'):
             d, v = os.path.basename(os.path.dirname(os.path.dirname(p))).split('_')

@@ -36,7 +36,7 @@ def yomu():
     L = []
     for v in VEN:
         for p in glob.glob(HERE + '/harvest_%s3y/*_res.json' % v):
-            d = re.search(r'(\d{8})', p).group(1)
+            d = re.search(r'(\d{8})', os.path.basename(p)).group(1)
             for R, x in json.load(open(p)).items():
                 if x['rows']: L.append(dict(v=v, day=d, R=int(R), baba=x['baba'], cr=x.get('corner_raw') or {}, n=len(x['rows']), rows=[dict(r, nin=k) for r, k in zip(x['rows'], jinki(x['rows']))]))
     return sorted(L, key=lambda r: (r['day'], r['v'], r['R']))
