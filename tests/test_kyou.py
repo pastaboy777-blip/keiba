@@ -106,6 +106,7 @@ class Kekka(unittest.TestCase):
         h = {'name': 'ウマ', 'past': [{'date': '26.12.16', 'venue': '川崎', 'dist': 2000, 'chaku': 5, 'n': 9, 'tsuka': [9, 10, 6, 9]}]}
         V = {('ウマ', '26.12.16'): ({'corner': [{'kaku': '４角', 'seq': [[1, 2]]}]}, 2, {'tsuka': [9, 10, 10, 7, 6, 9]})}
         self.assertEqual(uc.zenso(h, V, None)[4:], ([9, 10, 10, 7, 6, 9], [None, None, None, ('外', 2)]))      # 出馬表の4つでなく結果の6つを使う
+        self.assertEqual(uc.zenso(h, {}, None)[4], [6, 9])      # 結果が無ければ最後の2つだけ
 
     def test_前走で外々を追走して負けた馬(self):
         import kyou_soto as so

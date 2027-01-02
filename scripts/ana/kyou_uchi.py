@@ -55,8 +55,9 @@ def zenso(h, V, jra):
     if not h['past']:      # 南関の過去走なし（JRAなど）。通過順は無い
         x = (jra or {}).get('履歴') or [None]
         return (x[0]['ven'], x[0]['dist'], x[0]['chaku'], x[0]['n'], [], [None] * 4) if x[0] else ('−', '', 0, 0, [], [None] * 4)
-    p = h['past'][0]; q = V.get((h['name'], p['date']))
-    return p['venue'], p['dist'], p['chaku'], p['n'], (q and q[2].get('tsuka')) or p['tsuka'] or [], kado([(k['kaku'], k['seq']) for k in q[0]['corner']], q[1]) if q else harvest(h['name'], p)
+    p = h['past'][0]; q = V.get((h['name'], p['date'])); t = p['tsuka'] or []
+    if p['venue'] in ('川崎', '浦和', '船橋') and p['dist'] >= 2000: t = t[-2:]      # 6回通る鞍の前2つは1周目の番手なので出さない
+    return p['venue'], p['dist'], p['chaku'], p['n'], (q and q[2].get('tsuka')) or t, kado([(k['kaku'], k['seq']) for k in q[0]['corner']], q[1]) if q else harvest(h['name'], p)
 
 
 def gyo(h, l2, t, io):
