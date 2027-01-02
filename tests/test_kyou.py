@@ -98,6 +98,15 @@ class Kekka(unittest.TestCase):
         h = kyou.riyu_bar([2], [2], nm, {'黄': '逃げ切り', '青': 'すぐ後ろ'}); self.assertEqual(h.count('②シガ'), 1); self.assertIn('重なり', h); self.assertIn('逃げ切り／すぐ後ろ', h); self.assertIn('AI1', h); self.assertIn('AI2', h); self.assertIn('穴狙い', h)
         h = kyou.riyu_bar([6], [4], nm, {'黄': 'x'}); self.assertNotIn('重なり', h); self.assertIn('④ア&lt;', h); self.assertLess(h.index('⑥'), h.index('④'))
 
+    def test_位置取りの表(self):
+        import kyou_uchi as uc
+        self.assertEqual([uc.narabi([3, 5, 10], u)[0] for u in (3, 5, 10)] + [uc.narabi([7], 7)[0]], ['内', '中', '外', '単独'])
+        C = [('３角', [[1, 2]]), ('４角', [[2], [1]]), ('１角', [[1], [2]]), ('２角', [[2, 1]]), ('３角', [[2, 1]]), ('４角', [[1], [2]])]      # 2周する鞍は後の周
+        self.assertEqual(uc.kado(C, 1), [('単独', 1), ('外', 2), ('外', 2), ('単独', 1)])
+        h = {'name': 'ウマ', 'past': [{'date': '26.12.16', 'venue': '川崎', 'dist': 2000, 'chaku': 5, 'n': 9, 'tsuka': [9, 10, 6, 9]}]}
+        V = {('ウマ', '26.12.16'): ({'corner': [{'kaku': '４角', 'seq': [[1, 2]]}]}, 2, {'tsuka': [9, 10, 10, 7, 6, 9]})}
+        self.assertEqual(uc.zenso(h, V, None)[4:], ([9, 10, 10, 7, 6, 9], [None, None, None, ('外', 2)]))      # 出馬表の4つでなく結果の6つを使う
+
     def test_前走で外々を追走して負けた馬(self):
         import kyou_soto as so
         C = lambda *k: [{'kaku': n + '角', 'seq': g} for n, g in k]
