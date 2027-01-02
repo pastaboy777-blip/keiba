@@ -2,6 +2,7 @@
 #   export EVCACHE=<ev_zure_川崎.pkl のある所。無ければ作る>
 #   python3 scripts/ana/ev_choku2.py --an1                          # 案1
 #   python3 scripts/ana/ev_choku2.py --an2                          # 案2
+#   python3 scripts/ana/ev_choku2.py --tashika                      # 入れたあとの tenkai_zu.py との一致
 #   python3 scripts/ana/ev_choku2.py --saigo [<1/2 の card.json>]    # 採否のあと1回だけ：12/14〜18＋1/1（＋1/2）
 # ★ 鞍・過去走・今の式は ev_tennyu.py のまま（tenkai_zu.py と並びが一致することは ev_tennyu.py --tashika で見る）。
 # ★ 測る前に決めたこと（動かさない）──
@@ -15,6 +16,8 @@
 #     今の式との関係 … 最初の角の0.3は「角の数が同じ走」だけで出すが、4角の平均（0.7）は場も距離も見ない。同じ重みではないので測る。
 #     線 … 1600m以上の鞍で、全馬のずれが4通りとも下がり平均 −2%以上、4角先頭の当たりが4通りとも下がらない
 #   前3分の1の当たり … 図の前3分の1に置いた馬のうち、実際の4角の前3分の1にいた割合（ev_maeshudan.py の「主」）
+# ★ 結果 ── 案1は線を全部通ったので tenkai_zu.py に入れた（VEN_JRA4・値 −0.13・戻す口 --kawa-jra-old・ルール146）。
+#   人気なしで外の走がある馬のずれ 前半 0.2540→0.2481・後半 0.2452→0.2334（平均 −3.56%）。案2は4つのうち3つで悪くなり、採らない（平均 +0.80%）。
 import sys, os, json
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
@@ -92,6 +95,22 @@ def an2(old):
         for n in (True, False): print('（内訳）%dm 人気%s' % (d, 'あり' if n else 'なし')); hikaku([R for R in old if R['dist'] == d], '2', n)
 
 
+def tashika(al):
+    """入れたあとの tenkai_zu.py（直線の図）と、ここの式の並びが同じか"""
+    TZ = Y.TZ; K = TZ.KAWA3Y; TZ.VEN_NASHI.add(('川崎', True)); TZ.POS_NAMA = TZ.CHOKU = True; TZ.T.prof = lambda h, d: (None,) * 3 + (0, 0)
+    for b in (TZ.JRA4_KAWA, None):
+        TZ.VEN_JRA4 = {'川崎': b} if b else {}; dl = dict(JRA=b or 0.)
+        for non in (False, True):
+            ok = ugoku = 0
+            for R in al:
+                rows = []
+                for h in sorted(R['H'], key=lambda h: h['ub']):
+                    TZ._jk_senko = lambda jk, v=h['jk1']: v
+                    rows.append(TZ.row_of(dict(ub=h['ub'], waku=h['waku'], name=h['name'], past=h['P5'], jk='x', nin=h['nin'] if non else None), R['dist'], {}, '川崎'))
+                o = [r['ub'] for r in TZ.arrange(rows)]; ok += o == zu(R, non, '1', dl); ugoku += o != Y.zu(R, non)
+            print('中央の値 %s 人気%s 並びが同じ %d/%d鞍・今までと違う %d鞍' % (b, 'あり' if non else 'なし', ok, len(al), ugoku))
+
+
 def saigo(new, old):
     dl, q = Y.tsukuru(old); print('%d鞍 %s  中央の値（古い期間ぜんぶ） %+.3f' % (len(new), sorted({R['day'] for R in new}), dl['JRA']))
     print('案1 人気なし'); hikaku(new, '1', False, dl)
@@ -115,4 +134,5 @@ if __name__ == '__main__':
     print('古い期間 %d鞍（前半%d・後半%d）' % (len(old), sum(map(Z.H1, old)), sum(map(Z.H2, old))))
     if '--an1' in a: an1(old)
     if '--an2' in a: an2(old)
+    if '--tashika' in a: tashika(al)
     if '--saigo' in a: saigo([R for R in al if R['day'] > V.OWARI], old)
