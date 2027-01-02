@@ -53,11 +53,13 @@ def mono(card, day, v):
     L = [r for r in F.yomu() if r['day'] < day]; T = []; tashi = []; J = {}
     for R in sorted(card, key=int):
         c = card[R]; H = c['horses']; keshi = [h['name'] for h in H if h.get('odds') is None] if any(h.get('odds') for h in H) else []          # ほかの馬にオッズがあるのに空 ＝ 取消。0.0 は票がまだ無いだけで、走る
-        H = [dict(ub=h['ub'], waku=h['waku'], name=h['name'], nin=h.get('nin') or None, past=h['past'], jk=re.sub(r'^[^\w]+', '', h['jk'] or '').replace('所蛍', '所 蛍'), tr=h['tr']) for h in H if h['name'] not in keshi]
+        H = [dict(ub=h['ub'], waku=h['waku'], name=h['name'], nin=h.get('nin') or None, past=h['past'], jk=re.sub(r'^[^\w]+', '', h['jk'] or ''), tr=h['tr']) for h in H if h['name'] not in keshi]
         J[R] = dict(R=int(R), v=v, day=day, dist=c['dist'], n=len(H), rows=H, keshi=keshi)
     for d, _, KAKO, jk, tr in F.nagasu(L + [dict(day=day, rows=[])]):
         if d == day: break
+    ji = {k.replace(' ', ''): k for k in jk}          # 結果の頁は「武 豊」「所 蛍」と空きが入る
     for r in J.values():
+        for h in r['rows']: h['jk'] = ji.get(h['jk'], h['jk'])
         r['P'] = {h['name']: rireki(h, KAKO, day, tashi) for h in r['rows']}; r['X'] = F.zairyo(r, r['P'], jk, tr)
     return J, tashi, max((x['day'] for x in L), default='')
 
