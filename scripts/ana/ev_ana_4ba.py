@@ -16,6 +16,9 @@
 #   比べる相手 … R＝6番人気（いなければ6番以下でいちばん上）。Q＝直線の図の前3分の1にいる6番人気以下で、いちばん人気のある1頭（川崎だけ）。
 #   採る線 … 川崎の前・後とも3着内の 実際÷期待 1.15以上、2つ合わせた95%の幅（鞍の引き直し）の下が1.00より上、両期間とも R の比より高い。
 #   大井・船橋・浦和と、単勝回収率（川崎だけ・頁の確定オッズ）は参考。
+# ★ 結果 ── 線を満たしたので採った（ルール147・ana_suisen.py）。3着内の 実際÷期待 前／後／計［95%の幅］
+#   川崎 点数 1.35／1.18／1.26［1.10〜1.43］（3着内率 18.2／14.9%）・6番人気 1.06／1.17（21.1／23.7%）・図の前 1.12／1.03。参考 大井 1.03・船橋 1.23・浦和 1.09（計）
+#   後の期間で6番人気を上回ったのは 1.18 対 1.17 で、1頭ぶんより小さい。単勝回収は 64%（6番人気 84%）。期待を確定オッズから作ると 1.27／1.13。別の79鞍 1.30［0.68〜2.02］
 import sys, os, re, json, glob, math, pickle
 from datetime import date
 import numpy as np
@@ -78,25 +81,25 @@ def zairyo(r, KAKO, jk, tr):
         X[u] = [c4[u], j4[u], c1[u], float(k), k * (.5 - c1[u]) if c1[u] is not None else N, ag[u], ja[u], sa[u], js[u], min((x['sa'] for x in q if x['sa'] is not None), default=N),
                 sum(g) / len(g) if g else N, p['nr'] - p['rc'] if p and p['nr'] is not None else N, (sum(c) + 1) / (len(c) + 2), p['soto'] if p else N, float(p['baba'] in ('重', '不良')) if p else N,
                 math.log(min(max(nichi(p['day'], r['day']), 1), 365)) if p else N, float(np.clip((r['dist'] - p['dist']) / 400, -2, 2)) if p else N, float(p['v'] != r['v']) if p else N,
-                jk.get(h['jk'], 0.), tr.get(h['tr'], 0.) if h['tr'] else 0., jk.get(h['jk'], 0.) - jk.get(p['jk'], 0.) if p else N, h['waku'] / 8, p['nr'] if p else N, len(q) / 5]
+                jk.get(h['jk'], 0.), tr.get(h['tr'], 0.) if h['tr'] else 0., jk.get(h['jk'], 0.) - jk.get(p['jk'], 0.) if p and p['jk'] else N, h['waku'] / 8, p['nr'] if p else N, len(q) / 5]
     return X
 
 
-def tokucho():
-    L = yomu(); KAKO = {}; J, K, c = {}, {}, {}; out = []; D = {}
+def mae5(L, d):
+    """新しい順の過去走から、材料に使う5走"""
+    q = []; e = d
+    for p in L[:5]:
+        if nichi(p['day'], e) > 540: break
+        q.append(p); e = p['day']
+    return q
+
+
+def nagasu(L):
+    """日ごとに (日, その日の鞍, KAKO, 騎手の上乗せ, 厩舎の上乗せ) を出す。出した時点では前の日までの数だけ。その日の結果は次に進むときに足す"""
+    KAKO = {}; J, K, c = {}, {}, {}; D = {}
     for r in L: D.setdefault(r['day'], []).append(r)
     for d in sorted(D):
-        jk, tr = ({k: q[0] / (q[1] + 100) for k, q in M.items()} for M in (J, K))          # ここまでは前の日までの数だけ
-        for r in D[d]:
-            k = {}
-            for h in r['rows']:
-                q = []; e = d
-                for p in KAKO.get(h['name'], [])[:5]:
-                    if nichi(p['day'], e) > 540: break
-                    q.append(p); e = p['day']
-                k[h['name']] = q
-            X = zairyo(r, k, jk, tr)
-            out.append(dict(v=r['v'], day=d, R=r['R'], dist=r['dist'], n=r['n'], baba=r['baba'], ok=all(h['nin'] for h in r['rows']), H=[dict(ub=h['ub'], name=h['name'], nin=h['nin'], t3=h['chaku'] <= 3, w=h['chaku'] == 1, X=X[h['ub']]) for h in r['rows']]))
+        yield (d, D[d], KAKO, *({k: q[0] / (q[1] + 100) for k, q in M.items()} for M in (J, K)))
         for r in D[d]:
             for h in r['rows']:
                 if h['nin'] and c.get(cell(h['nin'], r['n']), (0, 0))[1] >= 100:
@@ -107,6 +110,14 @@ def tokucho():
         for r in D[d]:
             for h in r['rows']:
                 if h['nin']: q = c.get(cell(h['nin'], r['n']), (0, 0)); c[cell(h['nin'], r['n'])] = q[0] + (h['chaku'] <= 3), q[1] + 1
+
+
+def tokucho():
+    out = []
+    for d, T, KAKO, jk, tr in nagasu(yomu()):
+        for r in T:
+            X = zairyo(r, {h['name']: mae5(KAKO.get(h['name'], []), d) for h in r['rows']}, jk, tr)
+            out.append(dict(v=r['v'], day=d, R=r['R'], dist=r['dist'], n=r['n'], baba=r['baba'], ok=all(h['nin'] for h in r['rows']), H=[dict(ub=h['ub'], name=h['name'], nin=h['nin'], t3=h['chaku'] <= 3, w=h['chaku'] == 1, X=X[h['ub']]) for h in r['rows']]))
     pickle.dump(out, open(CACHE, 'wb')); print('%d鞍・人気がそろわない鞍 %d' % (len(out), sum(not r['ok'] for r in out)))
 
 
@@ -167,13 +178,13 @@ def ten(r, M):
 
 def kazu(L, m=4000):
     """L ＝ [(馬, 期待)]（1鞍1頭）"""
-    A = np.array([(h['t3'], e, h['w']) for h, e in L], float); s = A.sum(0); q = A[np.random.default_rng(1).integers(0, len(A), (m, len(A)))].sum(1); od = [h.get('odds') for h, _ in L]
-    return dict(n=len(A), t=int(s[0]), r3=100 * s[0] / len(A), e=s[1], hi=s[0] / s[1], h=np.percentile(q[:, 0] / q[:, 1], [2.5, 97.5]), w=int(s[2]), kai=100 * np.mean([o * h['w'] for o, (h, _) in zip(od, L)]) if all(od) else None, nin=np.mean([h['nin'] for h, _ in L]))
+    A = np.array([(h['t3'], e, h['w']) for h, e in L], float); s = A.sum(0); q = A[np.random.default_rng(1).integers(0, len(A), (m, len(A)))].sum(1); od = [h['odds'] * h['w'] for h, _ in L if h.get('odds')]
+    return dict(n=len(A), t=int(s[0]), r3=100 * s[0] / len(A), e=s[1], hi=s[0] / s[1], h=np.percentile(q[:, 0] / q[:, 1], [2.5, 97.5]), w=int(s[2]), kai='%.0f%%（%d鞍）' % (100 * np.mean(od), len(od)) if od else '—', nin=np.mean([h['nin'] for h, _ in L]))
 
 
 def dasu(lab, L):
     if not L: return print('  %-10s なし' % lab)
-    k = kazu(L); print('  %-10s %4d鞍 3着内 %3d（%4.1f%%）期待 %5.1f 比 %.2f［%.2f〜%.2f］ 勝ち %2d 平均%.1f人気 単勝回収 %s' % (lab, k['n'], k['t'], k['r3'], k['e'], k['hi'], *k['h'], k['w'], k['nin'], '%.0f%%' % k['kai'] if k['kai'] is not None else '—')); return k
+    k = kazu(L); print('  %-10s %4d鞍 3着内 %3d（%4.1f%%）期待 %5.1f 比 %.2f［%.2f〜%.2f］ 勝ち %2d 平均%.1f人気 単勝回収 %s' % (lab, k['n'], k['t'], k['r3'], k['e'], k['hi'], *k['h'], k['w'], k['nin'], k['kai'])); return k
 
 
 def zu(D):
@@ -222,8 +233,42 @@ def saigo(D):
     for g, lab in (('P', '点数'), ('R', '6番人気'), ('Q', '図の前')): dasu(lab, G[g])
 
 
+def oddsato(D):
+    """川崎：期待を人気でなく確定オッズから作ったら比はどうなるか（オッズ・頭数で3着内を当てる式を、同じ期間の全馬に当てはめたもの）"""
+    for k, (_, s, e) in KIKAN.items():
+        T = [r for r in D if r['v'] == 'kawa' and r['ok'] and s <= r['day'] < e and all(h.get('odds') for h in r['H'])]; L = [(r, h) for r in T for h in r['H']]
+        f = lambda r, h: [math.log(h['odds']), math.log(h['odds']) ** 2, r['n'] / 10]; X = np.array([f(r, h) for r, h in L]); y = np.array([h['t3'] for _, h in L], float); b = newton(X, np.zeros(len(y)), y, 1e-6)
+        p = {(r['day'], r['R'], h['ub']): q for (r, h), q in zip(L, 1 / (1 + np.exp(-b[0] - X @ b[1:])))}; W = erabu(T, gaku(D, KIKAN[k][0], dict(前=1000, 後=100)[k]))[1]
+        for lab, g in (('点数', lambda t: t[0][1]), ('6番人気', lambda t: min((x[1] for x in t), key=lambda h: h['nin']))): dasu('%s %s' % (lab, k), [(h, p[r['day'], r['R'], h['ub']]) for t, r in W for h in [g(t)]])
+        dasu('全部 ' + k, [(h, p[r['day'], r['R'], h['ub']]) for r, h in L if h['nin'] >= 6])
+
+
+def ato(D):
+    zu(D); print('期待を確定オッズから作り直したとき（川崎）'); oddsato(D); print('材料の向き：場×時期の8通りで別々に学習（強さ100）。＋の数／8'); B = []
+    for v in VEN:
+        for s, e in ((JOSO, '20251201'), ('20251201', OWARI)): G = [r for r in D if r['v'] == v and r['ok'] and s <= r['day'] < e]; X, o, y = mat(G, hyou([r for r in D if r['ok'] and r['day'] < OWARI])); B.append(newton(sorou(X)[0], o, y, 100)[1:])
+    for z, b in sorted(zip(ZAI, np.array(B).T), key=lambda t: -abs(t[1].mean())): print('  %-12s %d/8 平均 %+.3f  %s' % (z, (b > 0).sum(), b.mean(), ' '.join('%+.2f' % x for x in b)))
+    for v in VEN:
+        L = []
+        for k, (_, s, e) in KIKAN.items():
+            W = erabu([r for r in D if r['v'] == v and r['ok'] and s <= r['day'] < e], gaku(D, KIKAN[k][0], dict(前=1000, 後=100)[k]))[1]; q = np.quantile([t[0][0] for t, _ in W], [1 / 3, 2 / 3]); L += [(k, int(np.searchsorted(q, t[0][0])), t, r) for t, r in W]; print(VEN[v], k, '点数の3分の1の境 %.3f %.3f' % tuple(q))
+        for nm, f in (('点数', lambda x: '弱中強'[x[1]]), ('選んだ人気', lambda x: '6〜7' if x[2][0][1]['nin'] < 8 else '8〜9' if x[2][0][1]['nin'] < 10 else '10〜'), ('距離', lambda x: x[3]['dist']), ('馬場', lambda x: '良・稍' if x[3]['baba'] in ('良', '稍重') else '重・不'), ('頭数', lambda x: '〜9' if x[3]['n'] <= 9 else '10〜11' if x[3]['n'] <= 11 else '12〜')):
+            if v != 'kawa' and nm != '点数': continue
+            for g in sorted({f(x) for x in L}, key=str):
+                print('  %s %s' % (nm, g), ' ｜ '.join('%s %d鞍 %.2f（%.0f%%）' % (k, len(Y), c['hi'], c['r3']) for k in ('前', '後', '前後') for Y in [[(x[2][0][1], x[2][0][2]) for x in L if f(x) == g and x[0] in k]] if Y for c in [kazu(Y, 10)]))
+
+
+def manabu(D):
+    """本番（ana_suisen.py）の係数。2026/11/30 までの全部で学習"""
+    m = gaku(D, OWARI); f = lambda x: [float('%.5g' % v) for v in x]
+    json.dump(dict(made=OWARI, lam=m['lam'], n=m['n'], zai=ZAI, b=f(m['b']), mu=f(m['mu'][0]), sd=f(m['mu'][1]), tb={'%s/%d/%d' % (v, *k): float('%.5g' % p) for (v, k), p in sorted(m['tb'].items())}), open(os.path.join(HERE, 'ana_suisen.json'), 'w'), ensure_ascii=False, indent=0)
+    print('%d鞍 強さ %g' % (m['n'], m['lam']))
+
+
 if __name__ == '__main__':
     if '--tokucho' in a: tokucho()
-    D = pickle.load(open(CACHE, 'rb')) if set(a) & {'--hakaru', '--saigo', '--ato'} else None
+    D = pickle.load(open(CACHE, 'rb')) if set(a) & {'--hakaru', '--saigo', '--ato', '--manabu'} else None
     if '--hakaru' in a: hakaru(D)
     if '--saigo' in a: saigo(D)
+    if '--ato' in a: ato(D)
+    if '--manabu' in a: manabu(D)
