@@ -108,6 +108,12 @@ class Kekka(unittest.TestCase):
         self.assertEqual(uc.zenso(h, V, None)[4:], ([9, 10, 10, 7, 6, 9], [None, None, None, ('外', 2)]))      # 出馬表の4つでなく結果の6つを使う
         self.assertEqual(uc.zenso(h, {}, None)[4], [6, 9])      # 結果が無ければ最後の2つだけ
 
+    def test_位置取り表の外々の札(self):
+        import kyou_uchi as uc
+        S, U, N, O = ('単独', 1), ('内', 2), ('中', 3), ('外', 2)
+        self.assertEqual([uc.soto([4, 5, 5, 6], x) for x in ([S, O, N, S], [O, O, S, N], [O, S, S, O], [N, U, N, O], [None] * 4)], ['外々', '外々', '', '', ''])
+        self.assertEqual([uc.soto(t, [S, S, O, S]) for t in ([8, 9, 6, 9], [3, 3, 1, 1])], ['外から上昇', ''])
+
     def test_前走で外々を追走して負けた馬(self):
         import kyou_soto as so
         C = lambda *k: [{'kaku': n + '角', 'seq': g} for n, g in k]
