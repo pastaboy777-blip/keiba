@@ -62,7 +62,7 @@ def chikai(sa):
 
 def shirase(card, Rs, d=None):
     G = gaitou(card, Rs, d)
-    return ['', '**前走で外々を追走して負けた馬（巻き返しの候補。該当馬がいたら必ず伝える）**'] + [
+    return ['', '**前走で外々を追走して負けた馬（こちらからは伝えない。聞かれたら答える）**'] + [
         '- %s%dR%s%s: %s %s秒差%s' % ('★ ' if '外から進出' in s else '', R, mb(u), n, s, sa, '' if chikai(sa) else '（2秒より負けている＝薄い）') for R, u, n, s, sa in sorted(G, key=lambda g: not chikai(g[4]))] + ['★＝外から一気に上がって止まった形'] if G else []
 
 
